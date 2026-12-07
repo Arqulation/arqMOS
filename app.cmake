@@ -27,10 +27,12 @@ set(APP_SYSTEM_creativision "CreatiVision" crvision "vtech creativision")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. APP_BUTTON_NAMES names them in the menus,
 # - for one the core doesn't use, and APP_BUTTON_ORDER lists them by libretro's numbers.
-# Z and X are B and A, A and S their turbo buttons, 1 and 2 L2 and R2.
+# Z and X are B and A, A and S their turbo buttons, 1 and 2 L2 and R2. L, R and L3 are the
+# CreatiVision's 1, 2 and Reset keys, with no keys of their own: its games type on the keyboard.
 set(APP_KEYS Z A BACKSPACE RETURN UP DOWN LEFT RIGHT X S NONE NONE 1 2 NONE NONE)
-set(APP_BUTTON_NAMES B "Turbo B" Select Start "D-Pad Up" "D-Pad Down" "D-Pad Left" "D-Pad Right" A "Turbo A" - - L2 R2 - -)
-# A, B, their turbo buttons, Select, Start, the D-pad, then L2 and R2.
+set(APP_BUTTON_NAMES B "Turbo B" Select Start "D-Pad Up" "D-Pad Down" "D-Pad Left" "D-Pad Right" A "Turbo A"
+	"CreatiVision Key 1" "CreatiVision Key 2" L2 R2 "CreatiVision Reset" -)
+# A, B, their turbo buttons, Select, Start, the D-pad, L2 and R2, then the CreatiVision's keys.
 set(APP_BUTTON_ORDER 8 0 9 1 2 3 4 5 6 7 12 13 10 11 14 15)
 # Help texts that name the console's buttons and what the app draws over its picture.
 set(APP_HELP_SWAP "Off: A is the right button, as on the consoles. On: A and B swap, and X and Y.")
