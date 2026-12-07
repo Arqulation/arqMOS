@@ -80,10 +80,6 @@ struct Creativision {
 	bool pal;
 	// Sound channels left out (1, 2, 4 the tones, 8 the noise)
 	uint8_t muted;
-	// The sound chip as MAME has it (the option Sound Chip Clicks): a data byte written while a volume
-	// register is latched sets the volume, and a channel is silent while its wave is low. Otherwise the
-	// chip ignores the byte, as ares's does, and a channel's wave swings either side of zero.
-	bool mameSound;
 	// The cartridge as the CPU sees it from $4000 to $BFFF
 	uint8_t view[0x8000];
 	// What the VDP draws on: its lines with their border (the last a spare row for lines not shown)
@@ -92,6 +88,11 @@ struct Creativision {
 	uint8_t picture[CRV_WIDTH * CRV_HEIGHT];
 	int16_t sound[2 * 1024];
 	int soundFrames;
+	// Last, so the fields before keep their places. The sound chip as MAME has it (the option Sound Chip
+	// Clicks): a data byte written while a volume register is latched sets the volume, and a channel is
+	// silent while its wave is low. Otherwise the chip ignores the byte, as ares's does, and a channel's
+	// wave swings either side of zero.
+	bool mameSound;
 };
 
 // A cartridge as one image (MAME's cartridge layout, the chips in order); the BIOS and the cartridge

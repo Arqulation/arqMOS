@@ -149,25 +149,31 @@ static const int16_t crvLevels[16] = {
 	8191, 6506, 5168, 4105, 3261, 2590, 2057, 1634, 1298, 1031, 819, 650, 517, 410, 326, 0,
 };
 
+// The channels' sum at a step: a channel's level while its wave is high, and while it's low the level
+// below zero (bipolar) or nothing (MAME's sound chip)
+static inline int32_t crvMix(const struct Creativision* crv, bool const bipolar) {
+	const struct Sn76489* psg = &crv->m.psg;
+	int32_t sum = 0;
+	for (int n = 0; n < 3; n++) {
+		if (!(crv->muted >> n & 1)) {
+			int32_t const level = crvLevels[psg->tone[n].volume];
+			sum += psg->tone[n].output ? level : bipolar ? -level : 0;
+		}
+	}
+	if (!(crv->muted & 8)) {
+		int32_t const level = crvLevels[psg->noise.volume];
+		sum += psg->noise.output ? level : bipolar ? -level : 0;
+	}
+	return sum;
+}
+
 // The sound chip takes a step every 16 cycles; three make a sample.
 static inline void crvSoundStep(struct Creativision* crv) {
 	struct CrvMachine* m = &crv->m;
 	uint8_t output[4];
 	crvPsgClock(&m->psg, output);
-	// A channel's wave low: the level below zero, or (MAME's) nothing
-	int32_t const low = crv->mameSound ? 0 : -1;
-	int32_t sum = 0;
-	for (int n = 0; n < 3; n++) {
-		if (!(crv->muted >> n & 1)) {
-			int32_t const level = crvLevels[m->psg.tone[n].volume];
-			sum += m->psg.tone[n].output ? level : low * level;
-		}
-	}
-	if (!(crv->muted & 8)) {
-		int32_t const level = crvLevels[m->psg.noise.volume];
-		sum += m->psg.noise.output ? level : low * level;
-	}
-	m->sum += sum;
+	// Each way its own copy of the sum, so the usual one runs as fast as it did before the option
+	m->sum += crv->mameSound ? crvMix(crv, false) : crvMix(crv, true);
 	if (++m->summed == CRV_SAMPLE_CYCLES / 16) {
 		if (crv->soundFrames < (int) (sizeof(crv->sound) / sizeof(*crv->sound) / 2)) {
 			int16_t const sample = (int16_t) (m->sum / m->summed);
