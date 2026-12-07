@@ -75,18 +75,19 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
 
 ## Options
 
-The menu shows only the options that do something for the game loaded: CreatiVision Region only for
-the CreatiVision, the LCD options only for the handhelds, Multicart Game only for a Supervision
-multicart, the link options only for the Gamate (Screen Layout and the rest only with Link Mode
-Together, Gamate Link Timing only with Separate), and each console's channel switches only with
-Channel Selection on. Each Supervision and Gamate option's key is arqNES's for it, with `arq_mos_` for
-`arq_nes_`.
+The menu shows only the options that do something for the game loaded: CreatiVision Region and Sound
+Chip Clicks only for the CreatiVision, the LCD options only for the handhelds, Multicart Game only for
+a Supervision multicart, the link options only for the Gamate (Screen Layout and the rest only with
+Link Mode Together, Gamate Link Timing only with Separate), and each console's channel switches only
+with Channel Selection on. Each Supervision and Gamate option's key is arqNES's for it, with `arq_mos_`
+for `arq_nes_`.
 
 | Category | Option | Values (default first) |
 | --- | --- | --- |
 | System | CreatiVision Region (restarts the console) | Europe and Australia (50 Hz), Japan (60 Hz) |
 | Video | LCD Palette | Grey, Game Boy, Game Boy Pocket, Game Boy Light, Amber, Gamate |
 | | LCD Ghosting | Off, 25%, 50%, 75%, 100% |
+| Audio | CreatiVision Sound Chip Clicks (the sound chip as MAME has it: the keyboard scan clicks in quiet stretches, and the sound is quieter) | Off, On |
 | Input | Turbo Button Period | 4 frames, Off, 2 to 120 frames |
 | | Allow Opposing Directions | Off, On |
 | | Left Stick as D-Pad | On, Off |

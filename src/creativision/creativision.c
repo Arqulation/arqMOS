@@ -154,16 +154,18 @@ static inline void crvSoundStep(struct Creativision* crv) {
 	struct CrvMachine* m = &crv->m;
 	uint8_t output[4];
 	crvPsgClock(&m->psg, output);
+	// A channel's wave low: the level below zero, or (MAME's) nothing
+	int32_t const low = crv->mameSound ? 0 : -1;
 	int32_t sum = 0;
 	for (int n = 0; n < 3; n++) {
 		if (!(crv->muted >> n & 1)) {
 			int32_t const level = crvLevels[m->psg.tone[n].volume];
-			sum += m->psg.tone[n].output ? level : -level;
+			sum += m->psg.tone[n].output ? level : low * level;
 		}
 	}
 	if (!(crv->muted & 8)) {
 		int32_t const level = crvLevels[m->psg.noise.volume];
-		sum += m->psg.noise.output ? level : -level;
+		sum += m->psg.noise.output ? level : low * level;
 	}
 	m->sum += sum;
 	if (++m->summed == CRV_SAMPLE_CYCLES / 16) {
@@ -191,7 +193,13 @@ static inline void crvCycle(struct Creativision* crv) {
 }
 
 static void crvPsgTake(struct Creativision* crv, uint8_t data) {
-	crvPsgWrite(&crv->m.psg, data);
+	struct Sn76489* psg = &crv->m.psg;
+	// Such a byte's low four bits become the latched channel's volume: the keyboard scan's 0x00 turns it up
+	// until the game sets it again, a click
+	if (crv->mameSound && !(data & 0x80) && psg->latch.type) {
+		data = (uint8_t) (0x90 | psg->latch.channel << 5 | (data & 15));
+	}
+	crvPsgWrite(psg, data);
 	// The SN76489A takes 32 of its clock's cycles over a byte, READY low meanwhile
 	crv->m.busy = 32;
 	crvReady(crv, 0);

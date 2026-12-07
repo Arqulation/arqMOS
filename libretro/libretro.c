@@ -109,6 +109,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"need it.",
 		NULL, "video", { { "disabled", "Off" }, { "25", "25%" }, { "half", "50%" }, { "75", "75%" }, { "enabled", "100%" },
 		{ NULL, NULL } }, "disabled" },
+	{ "arq_mos_crv_clicks", "CreatiVision Sound Chip Clicks", "Sound Chip Clicks",
+		"On: the sound chip as MAME has it. The keyboard scan's writes reach its volume, so quiet stretches click "
+		"faintly a few times a second in many games and all the time in a few, and each channel sounds only on "
+		"its wave's high half, which makes the sound quieter. Which a real console does isn't known.",
+		NULL, "audio", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
 	{ "arq_mos_turbo_period", "Turbo Button Period", NULL,
 		"Frames per press while a turbo button is held: X for A, Y for B.",
 		NULL, "input", { { NULL, NULL } }, "4" },
@@ -173,6 +178,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 static struct retro_core_option_v2_category categories[] = {
 	{ "system", "System", "The CreatiVision's region." },
 	{ "video", "Video", "The handhelds' LCD: its shades and how slowly it changes." },
+	{ "audio", "Audio", "The CreatiVision's sound chip." },
 	{ "input", "Input", "Turbo and the D-pad." },
 	{ "link", "Link", "Two Gamates on a link cable: Link Mode, its timing, and the two screens." },
 	{ "media", "Media and Saves", "A Supervision multicart's game." },
@@ -293,7 +299,7 @@ static bool showOptions(void) {
 			show = channels && (any || (svChannel && svLoaded) || (gmChannel && gmLoaded) || (crvChannel && crvLoaded));
 		} else if (!strcmp(d->key, "arq_mos_sv_palette") || !strcmp(d->key, "arq_mos_sv_ghosting")) {
 			show = any || svLoaded || gmLoaded;
-		} else if (!strcmp(d->key, "arq_mos_crv_region")) {
+		} else if (!strcmp(d->key, "arq_mos_crv_region") || !strcmp(d->key, "arq_mos_crv_clicks")) {
 			show = any || crvLoaded;
 		} else if (!strcmp(d->key, "arq_mos_sv_game")) {
 			show = any || (svLoaded && supervision.games > 1);
@@ -1160,6 +1166,7 @@ static void readCreativisionOptions(bool loading) {
 		mask |= muted(channels[i]) ? (uint8_t) (1u << i) : 0;
 	}
 	creativision.muted = mask;
+	creativision.mameSound = optionIs(environ_cb, "arq_mos_crv_clicks", "enabled");
 	bool const ntsc = optionIs(environ_cb, "arq_mos_crv_region", "ntsc");
 	if (loading) {
 		crvNtsc = ntsc;
