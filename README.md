@@ -1,23 +1,26 @@
 # arqMOS
 
 A libretro core, with its own standalone app, for consoles built on MOS Technology's 6502 family:
-the Watara Supervision and the Bit Corporation Gamate. For ARM and x86 handhelds.
+the Watara Supervision, the Bit Corporation Gamate and the VTech CreatiVision. For ARM and x86
+handhelds.
 
-arqMOS began as a copy of arqNES, which ran these two consoles beside the NES. Their code moved here
-unchanged, and arqMOS plays them as arqNES did, frame for frame and sample for sample.
+arqMOS began as a copy of arqNES, which ran the Supervision and the Gamate beside the NES. Their code
+moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and sample for sample.
 
 ## Legal
 
 - **Your own games.** arqMOS comes with no games and doesn't download any. Play only games you own,
   dumped from your own cartridges or bought legally. arqMOS doesn't support or promote piracy.
-- **Nothing is shared in netplay.** Each player needs their own copy of the game, and of the Gamate
-  BIOS for Gamate games.
-- **Independent.** arqMOS is not affiliated with or endorsed by Watara or Bit Corporation. Supervision
-  and Gamate are their trademarks, and the Gamate BIOS is Bit Corporation's copyright.
+- **Nothing is shared in netplay.** Each player needs their own copy of the game, and of the BIOS for
+  Gamate and CreatiVision games.
+- **Independent.** arqMOS is not affiliated with or endorsed by Watara, Bit Corporation or VTech.
+  Supervision, Gamate and CreatiVision are their trademarks, and the Gamate and CreatiVision BIOSes
+  are Bit Corporation's and VTech's copyright.
 
 ## What it runs
 
-The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's, `.bin` the Gamate's.
+The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's; a `.bin` is the
+Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is.
 
 - Watara Supervision games (`.sv`, or `.ws`): its 65C02, 160x160 four-shade LCD, two square channels,
   noise, sample DMA, video DMA and timer, ported from MAME's driver, and cartridges up to 512 KB. A
@@ -44,6 +47,14 @@ The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's,
   netplay's packets (both players pick it before the game starts), with Gamate Link Timing: Standard,
   each at its own pace, smooth for games that wait for each other; or Exact, the two kept within a
   frame of each other like a real cable, slower over Wi-Fi.
+- VTech CreatiVision games (`.bin` or `.rom`), with its BIOS in the system folder: MAME's
+  `crvision.u20` (loose or in `crvision.zip`) or No-Intro's `[BIOS] CreatiVision - Dick Smith Wizzard
+  (Europe, Asia).rom` (loose or zipped), or else the FunVision's (MAME's `funboot.rom` or No-Intro's).
+  Its 6502, the TMS9929A (or Japan's TMS9918A, as CreatiVision Region says) with its 16 KiB of video
+  RAM, the SN76489A's three tones and noise, the 6821 PIA that writes the sound chip and scans the
+  joysticks and keyboard, and cartridges of 4 to 18 KiB in MAME's layouts: a whole image (as No-Intro
+  has them), or a cartridge MAME's software list has as several chips, put together from its `.zip` (a
+  merged set's clones from their folders).
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined
@@ -55,19 +66,25 @@ The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's,
 | --- | --- |
 | A, B, Select, Start, D-pad | The console's own |
 | X, Y | Turbo A, turbo B, once every Turbo Button Period |
+| CreatiVision: B, A | Button 1 (Shift), button 2 (Cnt'l); the second pad's on controller 2 |
+| CreatiVision: Start, Select, L, R | The RET'N, space, 1 and 2 keys; the frontend's keyboard has all the keys |
+| CreatiVision: L3 | The Reset key (F10 on the keyboard) |
 | R2 | Fast-forward while held; with two Gamates together, the next screen layout |
 | L2 | With two Gamates together, fast-forward or the previous screen layout (L2 Button) |
 | Left stick | The D-pad too, unless Left Stick as D-Pad is off |
 
 ## Options
 
-The menu shows only the options that do something for the game loaded: Multicart Game only for a
-Supervision multicart, the link options only for the Gamate (Screen Layout and the rest only with Link
-Mode Together, Gamate Link Timing only with Separate), and each console's channel switches only with
-Channel Selection on. Each option's key is arqNES's for it, with `arq_mos_` for `arq_nes_`.
+The menu shows only the options that do something for the game loaded: CreatiVision Region only for
+the CreatiVision, the LCD options only for the handhelds, Multicart Game only for a Supervision
+multicart, the link options only for the Gamate (Screen Layout and the rest only with Link Mode
+Together, Gamate Link Timing only with Separate), and each console's channel switches only with
+Channel Selection on. Each Supervision and Gamate option's key is arqNES's for it, with `arq_mos_` for
+`arq_nes_`.
 
 | Category | Option | Values (default first) |
 | --- | --- | --- |
+| System | CreatiVision Region (restarts the console) | Europe and Australia (50 Hz), Japan (60 Hz) |
 | Video | LCD Palette | Grey, Game Boy, Game Boy Pocket, Game Boy Light, Amber, Gamate |
 | | LCD Ghosting | Off, 25%, 50%, 75%, 100% |
 | Input | Turbo Button Period | 4 frames, Off, 2 to 120 frames |
@@ -124,8 +141,8 @@ screenshots and cheats in `~/.local/share/arq_mos`.
 ## Diagnostics
 
 `mosrun <game> [frames]` runs a game headless with no buttons pressed and prints a CRC of the last
-frame's picture and of all the sound: `MOSRUN_BIOS=<file>` gives the Gamate its BIOS, and
-`MOSRUN_PGM=<file>` writes the last frame. `coretest <core> <game>` drives any libretro core and checks
+frame's picture and of all the sound: `MOSRUN_BIOS=<file>` gives the Gamate or CreatiVision its BIOS,
+`MOSRUN_NTSC=1` makes the CreatiVision Japan's, and `MOSRUN_PGM=<file>` writes the last frame. `coretest <core> <game>` drives any libretro core and checks
 that a save state taken and loaded again replays the same picture and sound; its variables are listed
 at the top of `tests/coretest.c`.
 
@@ -141,6 +158,8 @@ at the top of `tests/coretest.c`.
   game started two players 1 time in 3 with Exact, never with Standard. Together, which runs both
   Gamates on each device and sends only the buttons through netplay's rollback, played all of them at
   full speed.
+- CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
+  tape), and the VDP's colours are the TMS9918A's for both regions.
 - The app's netplay connects only to another arq_mos, not to RetroArch.
 
 ## Credits
@@ -153,6 +172,8 @@ Code taken from other projects, each under its own license (see License):
   devices (David Haywood, Peter Wilhelmsen, Kevin Horton; BSD-3-Clause): the Gamate's memory map,
   timer, screen, banking and protection, in `src/gamate/gamate.c`. Its sound is arqNES's AY-3-8910
   (the Sunsoft 5B's, `src/gamate/ay8910.c`), with the AY's own levels and 16-step envelope.
+- **ares** (ISC): the CreatiVision's SN76489 and TMS9918, ported in arqGEN and shared in Arqulators'
+  `snd/sn76489` and `vdp/tms9918`. Its 6502 is arqATR's, in Arqulators' `cpu/m6502`.
 - **RetroArch** (MIT, public domain): libretro-common, the LZMA SDK and rcheevos, in Arqulators'
   `deps/`.
 - **stb_truetype** (Sean Barrett, public domain or MIT): the app's text, in Arqulators' `app/`.
@@ -162,7 +183,9 @@ Code taken from other projects, each under its own license (see License):
 Read for how the hardware behaves, without code taken: for the Supervision, Kevin Horton's reverse
 engineering notes (the video DMA) and the **MiSTer SuperVision core** (how cartridges over 128 KB
 bank); for the Gamate, Kevin Horton's "Gamate Inside" (open bus, the timer's acknowledge, the LCD's
-passes, the AY's envelope and the link port's UART).
+passes, the AY's envelope and the link port's UART); for the CreatiVision, **MAME's driver** (its memory
+map, the PIA's wiring, the keyboard matrix and the cartridges' layouts) and software list (CC0), from which
+`tools/crvsets.py` makes the table of cartridges dumped as several chips (`src/creativision/crvchips.inc`).
 
 Test ROMs: Klaus Dormann's 6502 functional and 65C02 extended opcodes tests, which the Supervision's
 65C02 passes (and, as the Gamate's NMOS 6502, the functional test).
@@ -174,5 +197,5 @@ Distributed under the GNU General Public License, version 2 or (at your option) 
 
 | Part | License |
 | --- | --- |
-| `src/`, `libretro/`, `tests/`, `app/`, `app.cmake` | GPL-2.0-or-later |
-| `arqulators/` | its own notices: GPL-2.0-or-later, `libretro/libretro.h` MIT, with the fonts under the SIL Open Font License 1.1 and its `deps/` MIT and public domain |
+| `src/`, `libretro/`, `tests/`, `tools/`, `app/`, `app.cmake` | GPL-2.0-or-later |
+| `arqulators/` | its own notices: GPL-2.0-or-later (the chips ported from ares under its ISC license too), `libretro/libretro.h` MIT, with the fonts under the SIL Open Font License 1.1 and its `deps/` MIT and public domain |

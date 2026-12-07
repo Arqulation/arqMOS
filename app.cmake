@@ -11,18 +11,19 @@ set(APP_VERSION 1.0)
 set(APP_BUILD_OPTION ARQ_MOS_APP)
 set(APP_BUILD_TARGET arq_mos-app)
 # For the desktop: what it is, and the files it opens.
-set(APP_COMMENT "Watara Supervision and Gamate emulator")
+set(APP_COMMENT "Watara Supervision, Gamate and CreatiVision emulator")
 set(APP_MIME application/zip)
 # The console's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 160 160)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS sv ws bin zip 7z)
-set(APP_ARCHIVED sv ws bin)
+set(APP_EXTENSIONS sv ws bin rom zip 7z)
+set(APP_ARCHIVED sv ws bin rom)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).
-set(APP_SYSTEMS supervision gamate)
+set(APP_SYSTEMS supervision gamate creativision)
 set(APP_SYSTEM_supervision "Watara Supervision" svision "watara supervision")
 set(APP_SYSTEM_gamate "Gamate" gamate "bit corporation gamate")
+set(APP_SYSTEM_creativision "CreatiVision" crvision "vtech creativision")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
 # Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. APP_BUTTON_NAMES names them in the menus,
 # - for one the core doesn't use, and APP_BUTTON_ORDER lists them by libretro's numbers.

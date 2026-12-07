@@ -6,10 +6,13 @@
 #include "migrate.h"
 #include "supervision/supervision.h"
 #include "gamate/gamate.h"
+#include "creativision/creativision.h"
 
 #include <file/archive_file.h>
 #include <file/file_path.h>
 #include <lists/string_list.h>
+
+#include <zlib.h>
 
 #include <math.h>
 #include <time.h>
@@ -21,7 +24,8 @@
 // The libretro core: one of the 6502 family's consoles at a time, by the game loaded. The Watara
 // Supervision and the Bit Corporation Gamate, which came from arqNES with their code unchanged, each
 // with its four-shade LCD drawn in a palette and its sound at the console's own rate, played with one
-// pad (two Gamates on a link cable with two).
+// pad (two Gamates on a link cable with two); and the VTech CreatiVision, with its two joysticks and
+// its keyboard.
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -67,7 +71,14 @@ static struct {
 static int handheldCheatCount;
 
 // The picture as the frontend gets it, RGB565: room for the widest, two Gamates side by side
-static uint16_t video[2 * GM_WIDTH * SV_HEIGHT];
+// (Room for the widest picture: two Gamates side by side, or the CreatiVision's)
+static uint16_t video[2 * GM_WIDTH * SV_HEIGHT > CRV_WIDTH * CRV_HEIGHT ? 2 * GM_WIDTH * SV_HEIGHT : CRV_WIDTH * CRV_HEIGHT];
+
+// A VTech CreatiVision game (src/creativision), its colours, and whether it's the Japanese TMS9918A
+// machine (60 Hz) rather than the TMS9929A's (50 Hz)
+static struct Creativision creativision;
+static bool crvLoaded, crvNtsc;
+static uint16_t crvColors[16];
 
 // Turbo: frames per press and release
 enum { TURBO_FEWEST = 2, TURBO_MOST = 120 };
@@ -85,6 +96,10 @@ static struct OptionChoice onOffChoices[] = {
 // hides the options that do nothing for the game loaded or with the others' values. The sections and
 // their order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator.
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_mos_crv_region", "CreatiVision Region", "Region",
+		"The CreatiVision sold in Europe and Australia, with the TMS9929A at 50 Hz, or Japan's, with the "
+		"TMS9918A at 60 Hz. Changing it restarts the console.",
+		NULL, "system", { { "pal", "Europe and Australia (50 Hz)" }, { "ntsc", "Japan (60 Hz)" }, { NULL, NULL } }, "pal" },
 	{ "arq_mos_sv_palette", "LCD Palette", NULL,
 		"The Supervision's or Gamate's four shades: greys, the Gamate's green, or a Game Boy's screen.",
 		NULL, "video", { { "Grey", NULL }, { "Game Boy", NULL }, { "Game Boy Pocket", NULL }, { "Game Boy Light", NULL },
@@ -148,10 +163,15 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_mos_channel_gm_a", "Channel A", NULL, "The Gamate's first square (with noise), on the left.", NULL, "advanced", CHANNEL_VALUES, "On" },
 	{ "arq_mos_channel_gm_b", "Channel B", NULL, "The Gamate's second square (with noise), on the right.", NULL, "advanced", CHANNEL_VALUES, "On" },
 	{ "arq_mos_channel_gm_c", "Channel C", NULL, "The Gamate's third square (with noise), in the middle.", NULL, "advanced", CHANNEL_VALUES, "On" },
+	{ "arq_mos_channel_crv_tone1", "Tone 1", NULL, "The CreatiVision's first tone channel.", NULL, "advanced", CHANNEL_VALUES, "On" },
+	{ "arq_mos_channel_crv_tone2", "Tone 2", NULL, "The CreatiVision's second tone channel.", NULL, "advanced", CHANNEL_VALUES, "On" },
+	{ "arq_mos_channel_crv_tone3", "Tone 3", NULL, "The CreatiVision's third tone channel.", NULL, "advanced", CHANNEL_VALUES, "On" },
+	{ "arq_mos_channel_crv_noise", "Noise", NULL, "The CreatiVision's noise channel.", NULL, "advanced", CHANNEL_VALUES, "On" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
 static struct retro_core_option_v2_category categories[] = {
+	{ "system", "System", "The CreatiVision's region." },
 	{ "video", "Video", "The handhelds' LCD: its shades and how slowly it changes." },
 	{ "input", "Input", "Turbo and the D-pad." },
 	{ "link", "Link", "Two Gamates on a link cable: Link Mode, its timing, and the two screens." },
@@ -235,13 +255,19 @@ void retro_get_system_info(struct retro_system_info* info) {
 	// RetroArch unpacks archives itself, so achievements identify the game inside; a frontend that
 	// hands over a whole archive still has it opened here
 	info->library_name = "arqMOS";
-	info->valid_extensions = "sv|ws|bin";
+	info->valid_extensions = "sv|ws|bin|rom";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
+	if (crvLoaded) {
+		info->geometry = (struct retro_game_geometry) { CRV_WIDTH, CRV_HEIGHT, CRV_WIDTH, CRV_HEIGHT, 4.0f / 3.0f };
+		info->timing.fps = CRV_FPS(!crvNtsc);
+		info->timing.sample_rate = CRV_SOUND_RATE;
+		return;
+	}
 	if (gmLoaded) {
 		info->geometry = (struct retro_game_geometry) { gamateWidth(), gamateHeight(), 2 * GM_WIDTH, 2 * GM_HEIGHT,
 			(float) gamateWidth() / gamateHeight() };
@@ -257,13 +283,18 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 // Shows only the options that do something for the game loaded, with the other options' values.
 // Without a game, all of them.
 static bool showOptions(void) {
-	bool const any = !svLoaded && !gmLoaded;
+	bool const any = !svLoaded && !gmLoaded && !crvLoaded;
 	bool const channels = optionIs(environ_cb, "arq_mos_channel_selection", "On");
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool const svChannel = !strncmp(d->key, "arq_mos_channel_sv_", 19), gmChannel = !strncmp(d->key, "arq_mos_channel_gm_", 19);
+		bool const crvChannel = !strncmp(d->key, "arq_mos_channel_crv_", 20);
 		bool show = true;
-		if (svChannel || gmChannel) {
-			show = channels && (any || (svChannel && svLoaded) || (gmChannel && gmLoaded));
+		if (svChannel || gmChannel || crvChannel) {
+			show = channels && (any || (svChannel && svLoaded) || (gmChannel && gmLoaded) || (crvChannel && crvLoaded));
+		} else if (!strcmp(d->key, "arq_mos_sv_palette") || !strcmp(d->key, "arq_mos_sv_ghosting")) {
+			show = any || svLoaded || gmLoaded;
+		} else if (!strcmp(d->key, "arq_mos_crv_region")) {
+			show = any || crvLoaded;
 		} else if (!strcmp(d->key, "arq_mos_sv_game")) {
 			show = any || (svLoaded && supervision.games > 1);
 		} else if (!strcmp(d->key, "arq_mos_gm_link")) {
@@ -285,6 +316,10 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 }
 
 void retro_reset(void) {
+	if (crvLoaded) {
+		crvReset(&creativision);
+		return;
+	}
 	if (svLoaded) {
 		svReset(&supervision);
 		svShowGame();
@@ -304,6 +339,32 @@ static unsigned turboFrame;
 // Names each button for the frontend's controls menu, the left stick as the D-pad while Left Stick as
 // D-Pad is on.
 static void giveDescriptors(void) {
+	if (crvLoaded) {
+		static const struct { unsigned id; const char* name; } crvButtons[] = {
+			{ RETRO_DEVICE_ID_JOYPAD_LEFT, "Left" }, { RETRO_DEVICE_ID_JOYPAD_UP, "Up" },
+			{ RETRO_DEVICE_ID_JOYPAD_DOWN, "Down" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" },
+			{ RETRO_DEVICE_ID_JOYPAD_B, "Button 1" }, { RETRO_DEVICE_ID_JOYPAD_A, "Button 2" },
+			{ RETRO_DEVICE_ID_JOYPAD_Y, "Turbo Button 1" }, { RETRO_DEVICE_ID_JOYPAD_X, "Turbo Button 2" },
+			{ RETRO_DEVICE_ID_JOYPAD_START, "RET'N" }, { RETRO_DEVICE_ID_JOYPAD_SELECT, "Space" },
+			{ RETRO_DEVICE_ID_JOYPAD_L, "Key 1" }, { RETRO_DEVICE_ID_JOYPAD_R, "Key 2" },
+		};
+		static struct retro_input_descriptor descriptors[2 * 14 + 3];
+		unsigned count = 0;
+		for (unsigned port = 0; port < 2; port++) {
+			for (unsigned i = 0; i < sizeof(crvButtons) / sizeof(*crvButtons); i++) {
+				descriptors[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, crvButtons[i].id, crvButtons[i].name };
+			}
+			if (leftStickDpad) {
+				descriptors[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Left / Right" };
+				descriptors[count++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y, "Up / Down" };
+			}
+		}
+		descriptors[count++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "Reset Key" };
+		descriptors[count++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "Fast-Forward" };
+		descriptors[count] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
+		environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*) descriptors);
+		return;
+	}
 	static const struct { unsigned id; const char* name; } buttons[] = {
 		{ RETRO_DEVICE_ID_JOYPAD_LEFT, "Left" }, { RETRO_DEVICE_ID_JOYPAD_UP, "Up" },
 		{ RETRO_DEVICE_ID_JOYPAD_DOWN, "Down" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, "Right" },
@@ -1091,7 +1152,103 @@ static void runGamate(void) {
 	showLcd(both, 2 * GM_WIDTH, GM_HEIGHT, numberGamates);
 }
 
+// The CreatiVision's options: its channels, and its region (which restarts it when changed in a game)
+static void readCreativisionOptions(bool loading) {
+	static const char* const channels[4] = { "crv_tone1", "crv_tone2", "crv_tone3", "crv_noise" };
+	uint8_t mask = 0;
+	for (int i = 0; i < 4; i++) {
+		mask |= muted(channels[i]) ? (uint8_t) (1u << i) : 0;
+	}
+	creativision.muted = mask;
+	bool const ntsc = optionIs(environ_cb, "arq_mos_crv_region", "ntsc");
+	if (loading) {
+		crvNtsc = ntsc;
+	} else if (ntsc != crvNtsc) {
+		crvNtsc = ntsc;
+		creativision.pal = !ntsc;
+		crvReset(&creativision);
+		struct retro_system_av_info av;
+		retro_get_system_av_info(&av);
+		environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
+	}
+}
+
+// The CreatiVision's keyboard from the frontend's (MAME's keys for its colon and semicolon: [ and ])
+static const struct { unsigned key; int input; } crvKeyboard[] = {
+	{ RETROK_1, CRV_KEY_1 }, { RETROK_2, CRV_KEY_2 }, { RETROK_3, CRV_KEY_3 }, { RETROK_4, CRV_KEY_4 },
+	{ RETROK_5, CRV_KEY_5 }, { RETROK_6, CRV_KEY_6 }, { RETROK_7, CRV_KEY_7 }, { RETROK_8, CRV_KEY_8 },
+	{ RETROK_9, CRV_KEY_9 }, { RETROK_0, CRV_KEY_0 },
+	{ RETROK_a, CRV_KEY_A }, { RETROK_b, CRV_KEY_B }, { RETROK_c, CRV_KEY_C }, { RETROK_d, CRV_KEY_D },
+	{ RETROK_e, CRV_KEY_E }, { RETROK_f, CRV_KEY_F }, { RETROK_g, CRV_KEY_G }, { RETROK_h, CRV_KEY_H },
+	{ RETROK_i, CRV_KEY_I }, { RETROK_j, CRV_KEY_J }, { RETROK_k, CRV_KEY_K }, { RETROK_l, CRV_KEY_L },
+	{ RETROK_m, CRV_KEY_M }, { RETROK_n, CRV_KEY_N }, { RETROK_o, CRV_KEY_O }, { RETROK_p, CRV_KEY_P },
+	{ RETROK_q, CRV_KEY_Q }, { RETROK_r, CRV_KEY_R }, { RETROK_s, CRV_KEY_S }, { RETROK_t, CRV_KEY_T },
+	{ RETROK_u, CRV_KEY_U }, { RETROK_v, CRV_KEY_V }, { RETROK_w, CRV_KEY_W }, { RETROK_x, CRV_KEY_X },
+	{ RETROK_y, CRV_KEY_Y }, { RETROK_z, CRV_KEY_Z },
+	{ RETROK_BACKSPACE, CRV_KEY_LEFT }, { RETROK_LEFT, CRV_KEY_LEFT }, { RETROK_SPACE, CRV_KEY_SPACE },
+	{ RETROK_RETURN, CRV_KEY_RETURN }, { RETROK_LEFTBRACKET, CRV_KEY_COLON }, { RETROK_RIGHTBRACKET, CRV_KEY_SEMICOLON },
+	{ RETROK_SEMICOLON, CRV_KEY_SEMICOLON }, { RETROK_COMMA, CRV_KEY_COMMA }, { RETROK_PERIOD, CRV_KEY_PERIOD },
+	{ RETROK_SLASH, CRV_KEY_SLASH },
+	{ RETROK_LSHIFT, CRV_P1_BUTTON1 }, { RETROK_RSHIFT, CRV_P1_BUTTON1 }, { RETROK_LCTRL, CRV_P1_BUTTON2 },
+	{ RETROK_RCTRL, CRV_P1_BUTTON2 }, { RETROK_TAB, CRV_P2_BUTTON2 }, { RETROK_MINUS, CRV_P2_BUTTON1 },
+};
+
+// A CreatiVision frame: each pad its joystick and buttons (B button 1, A button 2), Start, Select, L and
+// R the keys most games ask for, L3 the console's Reset key; and the keyboard's keys.
+static void runCreativision(void) {
+	input_poll_cb();
+	turboFrame++;
+	readFastForward();
+	bool updated = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		readInputOptions();
+		readCreativisionOptions(false);
+	}
+	bool held[CRV_INPUTS] = { false };
+	for (unsigned port = 0; port < 2; port++) {
+		uint8_t const pad = readPad(port);
+		int const base = port ? CRV_P2_UP : CRV_P1_UP;
+		held[base] = pad & 0x10;
+		held[base + 1] = pad & 0x20;
+		held[base + 2] = pad & 0x40;
+		held[base + 3] = pad & 0x80;
+		held[base + 4] = pad & 0x02;
+		held[base + 5] = pad & 0x01;
+		held[CRV_KEY_SPACE] |= (pad & 0x04) != 0;
+		held[CRV_KEY_RETURN] |= (pad & 0x08) != 0;
+		held[CRV_KEY_1] |= input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L) != 0;
+		held[CRV_KEY_2] |= input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R) != 0;
+	}
+	for (size_t i = 0; i < sizeof(crvKeyboard) / sizeof(*crvKeyboard); i++) {
+		if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, crvKeyboard[i].key)) {
+			held[crvKeyboard[i].input] = true;
+		}
+	}
+	held[CRV_RESET] = input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3) != 0 ||
+		input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_F10) != 0;
+	handheldCheatsApply();
+	crvRunFrame(&creativision, held);
+	if (creativision.soundFrames) {
+		audio_batch_cb(creativision.sound, (size_t) creativision.soundFrames);
+	}
+	int av = RETRO_AV_ENABLE_VIDEO;
+	bool dupe = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
+		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe) {
+		video_cb(NULL, CRV_WIDTH, CRV_HEIGHT, CRV_WIDTH * sizeof(uint16_t));
+		return;
+	}
+	for (int i = 0; i < CRV_WIDTH * CRV_HEIGHT; i++) {
+		video[i] = crvColors[creativision.picture[i]];
+	}
+	video_cb(video, CRV_WIDTH, CRV_HEIGHT, CRV_WIDTH * sizeof(uint16_t));
+}
+
 void retro_run(void) {
+	if (crvLoaded) {
+		runCreativision();
+		return;
+	}
 	if (svLoaded) {
 		runSupervision();
 	} else if (gmLoaded) {
@@ -1100,8 +1257,12 @@ void retro_run(void) {
 }
 
 // A game in a .zip or .7z that a frontend hands over whole: the first file in it with a game's
-// extension. Read with RetroArch's own archive code, as arqGBA does.
+// extension, at its top level if one is there (a MAME set's own, not a clone's). Read with RetroArch's
+// own archive code, as arqGBA does.
 static uint8_t* unpacked;
+// The archive the game came from and its name there ("" for a game in no archive): a CreatiVision
+// cartridge dumped as several chips is put together from the archive's other files
+static char archivePath[4096], archiveInner[1024];
 
 static uint8_t* readFile(const char* path, size_t* size) {
 	FILE* f = path ? fopen(path, "rb") : NULL;
@@ -1140,12 +1301,20 @@ static void* archiveRead(const char* archive, const char* name, size_t* size) {
 
 // The game's file name inside the archive becomes the content's name, which says what it is
 static bool unpackArchive(const char* path, const uint8_t** data, size_t* size) {
-	struct string_list* games = file_archive_get_file_list(path, "sv|ws|bin");
+	struct string_list* games = file_archive_get_file_list(path, "sv|ws|bin|rom");
 	if (games && games->size) {
-		unpacked = archiveRead(path, games->elems[0].data, size);
-		const char* name = games->elems[0].data;
+		size_t chosen = 0;
+		for (size_t i = games->size; i-- > 0;) {
+			if (!strchr(games->elems[i].data, '/')) {
+				chosen = i;
+			}
+		}
+		const char* name = games->elems[chosen].data;
+		unpacked = archiveRead(path, name, size);
 		const char* slash = strrchr(name, '/');
-		snprintf(contentName, sizeof(contentName), "%s", slash ? slash + 1 : name);
+		snprintf(contentName, sizeof(contentName), "%.*s", (int) sizeof(contentName) - 1, slash ? slash + 1 : name);
+		snprintf(archivePath, sizeof(archivePath), "%s", path);
+		snprintf(archiveInner, sizeof(archiveInner), "%s", name);
 	}
 	string_list_free(games);
 	*data = unpacked;
@@ -1153,8 +1322,19 @@ static bool unpackArchive(const char* path, const uint8_t** data, size_t* size) 
 }
 
 static bool unpack(const struct retro_game_info* game, const uint8_t** data, size_t* size) {
+	archivePath[0] = archiveInner[0] = '\0';
 	if (game->path && path_is_compressed_file(game->path)) {
 		return unpackArchive(game->path, data, size);
+	}
+	// RetroArch names a file it unpacked from an archive "archive#name"
+	const char* hash = game->path ? strchr(game->path, '#') : NULL;
+	if (hash && (size_t) (hash - game->path) < sizeof(archivePath)) {
+		snprintf(archivePath, sizeof(archivePath), "%.*s", (int) (hash - game->path), game->path);
+		if (path_is_compressed_file(archivePath)) {
+			snprintf(archiveInner, sizeof(archiveInner), "%s", hash + 1);
+		} else {
+			archivePath[0] = '\0';
+		}
 	}
 	*data = game->data;
 	*size = game->size;
@@ -1196,6 +1376,192 @@ static uint8_t* gamateBios(void) {
 		free(data);
 	}
 	return NULL;
+}
+
+// The CreatiVision's BIOS (2 KiB) from the system folder, by MAME's names: its own (loose or in
+// crvision.zip), or the FunVision's (loose, in fnvision.zip or in a merged crvision.zip); or by
+// No-Intro's (loose or each in its own zip). NULL without it.
+static uint8_t* crvBios(void) {
+	const char* system = NULL;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system) || !system) {
+		return NULL;
+	}
+	// Each file loose, and the archive it may be in with its name there
+	static const char* const places[][3] = {
+		{ "crvision.u20", "crvision.zip", "crvision.u20" },
+		{ "[BIOS] CreatiVision - Dick Smith Wizzard (Europe, Asia).rom", "[BIOS] CreatiVision - Dick Smith Wizzard (Europe, Asia).zip",
+			"[BIOS] CreatiVision - Dick Smith Wizzard (Europe, Asia).rom" },
+		{ "funboot.rom", "fnvision.zip", "funboot.rom" },
+		{ NULL, "crvision.zip", "fnvision/funboot.rom" },
+		{ "[BIOS] Rameses - Funvision - VZ 2000 (Europe, Asia).rom", "[BIOS] Rameses - Funvision - VZ 2000 (Europe, Asia).zip",
+			"[BIOS] Rameses - Funvision - VZ 2000 (Europe, Asia).rom" },
+	};
+	char path[4096];
+	for (size_t i = 0; i < sizeof(places) / sizeof(*places); i++) {
+		size_t size = 0;
+		uint8_t* data = NULL;
+		if (places[i][0]) {
+			snprintf(path, sizeof(path), "%s/%s", system, places[i][0]);
+			data = path_is_valid(path) ? readFile(path, &size) : NULL;
+		}
+		if (!data || size != CRV_BIOS_SIZE) {
+			free(data);
+			snprintf(path, sizeof(path), "%s/%s", system, places[i][1]);
+			data = path_is_valid(path) ? archiveRead(path, places[i][2], &size) : NULL;
+		}
+		if (data && size == CRV_BIOS_SIZE) {
+			return data;
+		}
+		free(data);
+	}
+	return NULL;
+}
+
+// A Gamate cartridge has its header's "COPYRIGHT BIT CORPORATION" at byte 5; a CreatiVision one doesn't
+static bool gamateHeader(const uint8_t* data, size_t size) {
+	return size >= 30 && !memcmp(data + 5, "COPYRIGHT BIT CORPORATION", 25);
+}
+
+// Whether a file is a chip of a CreatiVision cartridge dumped as several
+static bool crvChipKnown(uint32_t crc) {
+	for (size_t i = 0; i < crvChipCount; i++) {
+		if (crvChipList[i].crc == crc) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The CreatiVision cartridge a file holds: the file itself when it's a whole one; or, when it's a chip
+// of a cartridge dumped as several, that cartridge put together from the archive it came from, with the
+// chips in its own folder there preferred (a MAME set's clone has its own, its parent's at the top).
+// NULL if it can't be.
+static uint8_t* crvCartridge(const uint8_t* data, size_t size, size_t* cartSize) {
+	uint32_t const crc = (uint32_t) crc32(0, data, (uInt) size);
+	if (!crvChipKnown(crc)) {
+		if (!crvIsCartSize(size)) {
+			return NULL;
+		}
+		uint8_t* cart = malloc(size);
+		if (cart) {
+			memcpy(cart, data, size);
+			*cartSize = size;
+		}
+		return cart;
+	}
+	if (!archivePath[0]) {
+		return NULL;
+	}
+	// Every file in the archive with its CRC, and whether it's in the game's folder
+	enum { MOST = 64 };
+	struct { uint32_t crc; bool here; uint8_t* data; size_t size; } files[MOST];
+	int count = 0;
+	const char* slash = strrchr(archiveInner, '/');
+	size_t const folder = slash ? (size_t) (slash - archiveInner + 1) : 0;
+	struct string_list* list = file_archive_get_file_list(archivePath, NULL);
+	for (size_t i = 0; list && i < list->size && count < MOST; i++) {
+		const char* name = list->elems[i].data;
+		size_t fileSize = 0;
+		uint8_t* file = archiveRead(archivePath, name, &fileSize);
+		if (!file || fileSize > CRV_ROM_MAX) {
+			free(file);
+			continue;
+		}
+		const char* nameSlash = strrchr(name, '/');
+		size_t const nameFolder = nameSlash ? (size_t) (nameSlash - name + 1) : 0;
+		files[count].crc = (uint32_t) crc32(0, file, (uInt) fileSize);
+		files[count].here = nameFolder == folder && !strncmp(name, archiveInner, folder);
+		files[count].data = file;
+		files[count].size = fileSize;
+		count++;
+	}
+	string_list_free(list);
+	// The cartridge with this chip whose chips are all there, the most of them from the game's folder
+	size_t best = crvChipCount;
+	int bestHere = -1;
+	for (size_t first = 0; first < crvChipCount; first += crvChipList[first].count) {
+		size_t const chips = crvChipList[first].count;
+		bool has = false, all = true;
+		int here = 0;
+		for (size_t c = first; c < first + chips; c++) {
+			has |= crvChipList[c].crc == crc;
+			int found = -1;
+			for (int f = 0; f < count; f++) {
+				if (files[f].crc == crvChipList[c].crc && files[f].size == crvChipList[c].size && (found < 0 || files[f].here)) {
+					found = f;
+				}
+			}
+			all &= found >= 0;
+			here += found >= 0 && files[found].here;
+		}
+		if (has && all && here > bestHere) {
+			best = first;
+			bestHere = here;
+		}
+	}
+	uint8_t* cart = NULL;
+	if (best < crvChipCount && (cart = malloc(crvChipList[best].cartSize))) {
+		memset(cart, 0xFF, crvChipList[best].cartSize);
+		for (size_t c = best; c < best + crvChipList[best].count; c++) {
+			for (int f = 0; f < count; f++) {
+				if (files[f].crc == crvChipList[c].crc && files[f].size == crvChipList[c].size) {
+					memcpy(cart + crvChipList[c].offset, files[f].data, crvChipList[c].size);
+					break;
+				}
+			}
+		}
+		*cartSize = crvChipList[best].cartSize;
+	}
+	for (int f = 0; f < count; f++) {
+		free(files[f].data);
+	}
+	return cart;
+}
+
+// The CreatiVision's RAM for achievements and cheats, at $0000 and its mirrors to $0FFF
+static void setCreativisionMemoryMaps(void) {
+	static struct retro_memory_descriptor descriptors[1];
+	static struct retro_memory_map map = { descriptors, 1 };
+	descriptors[0] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, creativision.m.ram, 0, 0x0000, 0xF000, 0x0C00, sizeof(creativision.m.ram), NULL };
+	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
+}
+
+static bool loadCreativision(const uint8_t* data, size_t size) {
+	uint8_t* bios = crvBios();
+	if (!bios) {
+		struct retro_message message = { "arqMOS: the CreatiVision needs its BIOS in the system folder: crvision.u20, crvision.zip "
+			"or [BIOS] CreatiVision - Dick Smith Wizzard (Europe, Asia).rom", 480 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	size_t cartSize = 0;
+	uint8_t* cart = crvCartridge(data, size, &cartSize);
+	if (!cart) {
+		free(bios);
+		struct retro_message message = { "arqMOS: this CreatiVision cartridge is incomplete: load the .zip with all of its chips", 480 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	crvNtsc = optionIs(environ_cb, "arq_mos_crv_region", "ntsc");
+	bool const ok = crvLoad(&creativision, bios, cart, cartSize, !crvNtsc);
+	free(bios);
+	free(cart);
+	if (!ok) {
+		struct retro_message message = { "arqMOS: this CreatiVision game couldn't be loaded", 360 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	readCreativisionOptions(true);
+	for (unsigned i = 0; i < 16; i++) {
+		uint32_t const color = crvColor(i);
+		crvColors[i] = (uint16_t) ((color >> 8 & 0xF800) | (color >> 5 & 0x07E0) | (color >> 3 & 0x001F));
+	}
+	crvLoaded = true;
+	setCreativisionMemoryMaps();
+	readInputOptions();
+	giveDescriptors();
+	showOptions();
+	return true;
 }
 
 static bool loadSupervision(const uint8_t* data, size_t size) {
@@ -1256,6 +1622,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	netplaySeen = false;
 	svLoaded = false;
 	gmLoaded = false;
+	crvLoaded = false;
 	handheldCheatCount = 0;
 	if (!game || (!game->data && !game->path)) {
 		return false;
@@ -1277,15 +1644,22 @@ bool retro_load_game(const struct retro_game_info* game) {
 		return false;
 	}
 	// The console by the game's extension: .sv (or .ws, as MAME also takes) the Supervision; .bin the
-	// Gamate, as No-Intro and MAME's lists have them
+	// Gamate's, as No-Intro and MAME's lists have them, when it has the Gamate's header, and otherwise a
+	// CreatiVision's (a whole cartridge or one of its chips), as a .rom is
 	const char* dot = strrchr(contentName, '.');
 	if (dot && (!strcasecmp(dot, ".sv") || !strcasecmp(dot, ".ws"))) {
 		return loadSupervision(data, size);
 	}
+	if (dot && !strcasecmp(dot, ".rom")) {
+		return loadCreativision(data, size);
+	}
 	if (dot && !strcasecmp(dot, ".bin")) {
+		if (!gamateHeader(data, size) && (crvIsCartSize(size) || crvChipKnown((uint32_t) crc32(0, data, (uInt) size)))) {
+			return loadCreativision(data, size);
+		}
 		return loadGamate(data, size);
 	}
-	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate game a .bin", 360 };
+	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin", 360 };
 	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 	return false;
 }
@@ -1298,6 +1672,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	crvLoaded = false;
 	if (gmLoaded) {
 		gamateNetplay(false, false);
 		gmUnload(&gamate);
@@ -1314,11 +1689,14 @@ void retro_unload_game(void) {
 }
 
 unsigned retro_get_region(void) {
-	return RETRO_REGION_NTSC;
+	return crvLoaded && !crvNtsc ? RETRO_REGION_PAL : RETRO_REGION_NTSC;
 }
 
 // A Gamate's state is both Gamates', then this device's session tag
 size_t retro_serialize_size(void) {
+	if (crvLoaded) {
+		return crvStateSize();
+	}
 	if (svLoaded) {
 		return svStateSize();
 	}
@@ -1330,6 +1708,13 @@ size_t retro_serialize_size(void) {
 
 bool retro_serialize(void* data, size_t size) {
 	checkNetplay();
+	if (crvLoaded) {
+		if (size < crvStateSize()) {
+			return false;
+		}
+		crvSave(&creativision, data);
+		return true;
+	}
 	if (svLoaded) {
 		if (size < svStateSize()) {
 			return false;
@@ -1352,6 +1737,9 @@ bool retro_serialize(void* data, size_t size) {
 
 bool retro_unserialize(const void* data, size_t size) {
 	checkNetplay();
+	if (crvLoaded) {
+		return crvLoadState(&creativision, data, size);
+	}
 	if (svLoaded) {
 		return svLoadState(&supervision, data, size);
 	}
@@ -1411,7 +1799,11 @@ static bool handheldCheatAdd(const char* code) {
 static void handheldCheatsApply(void) {
 	for (int i = 0; i < handheldCheatCount; i++) {
 		uint16_t const a = handheldCheats[i].address;
-		if (a < 0x2000) {
+		if (crvLoaded) {
+			if (a < 0x1000) {
+				creativision.m.ram[a & 0x3ff] = handheldCheats[i].value;
+			}
+		} else if (a < 0x2000) {
 			if (svLoaded) {
 				supervision.m.ram[a] = handheldCheats[i].value;
 			} else {
@@ -1434,6 +1826,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 }
 
 void* retro_get_memory_data(unsigned id) {
+	if (crvLoaded) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? creativision.m.ram : id == RETRO_MEMORY_VIDEO_RAM ? creativision.m.vdp.vram : NULL;
+	}
 	if (svLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? supervision.m.ram : id == RETRO_MEMORY_VIDEO_RAM ? supervision.m.vram : NULL;
 	}
@@ -1444,6 +1839,9 @@ void* retro_get_memory_data(unsigned id) {
 }
 
 size_t retro_get_memory_size(unsigned id) {
+	if (crvLoaded) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(creativision.m.ram) : id == RETRO_MEMORY_VIDEO_RAM ? sizeof(creativision.m.vdp.vram) : 0;
+	}
 	if (svLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(supervision.m.ram) : id == RETRO_MEMORY_VIDEO_RAM ? sizeof(supervision.m.vram) : 0;
 	}

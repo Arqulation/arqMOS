@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "supervision/supervision.h"
 #include "gamate/gamate.h"
+#include "creativision/creativision.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,9 +12,10 @@
 #include <zlib.h>
 
 // mosrun <game> [frames]: runs a game headless, with no buttons pressed, and prints a CRC of the last
-// frame's picture and of all the sound. The console is the game's extension's: .sv or .ws the
-// Supervision, .bin the Gamate (MOSRUN_BIOS=<file> its BIOS). MOSRUN_PGM=<file> writes the last
-// frame as a greyscale picture.
+// frame's picture and of all the sound. The console is the game's: .sv or .ws the Supervision; a .bin
+// the Gamate if it has the Gamate's header, else the CreatiVision, as a .rom is (MOSRUN_BIOS=<file>
+// the BIOS of either, MOSRUN_NTSC=1 the CreatiVision's Japanese TMS9918A). MOSRUN_PGM=<file> writes
+// the last frame: a greyscale PGM for the handhelds, a PPM for the CreatiVision.
 
 static uint8_t* readFile(const char* path, size_t* size) {
 	FILE* f = fopen(path, "rb");
@@ -74,6 +76,36 @@ int main(int argc, char** argv) {
 		if (getenv("MOSRUN_PGM")) {
 			writeShades(getenv("MOSRUN_PGM"), sv.picture, SV_WIDTH, SV_HEIGHT);
 		}
+	} else if (dot && (!strcasecmp(dot, ".rom") || (!strcasecmp(dot, ".bin") &&
+		!(size >= 30 && !memcmp(data + 5, "COPYRIGHT BIT CORPORATION", 25)) && crvIsCartSize(size)))) {
+		size_t biosSize = 0;
+		uint8_t* bios = getenv("MOSRUN_BIOS") ? readFile(getenv("MOSRUN_BIOS"), &biosSize) : NULL;
+		if (!bios || biosSize != CRV_BIOS_SIZE) {
+			fprintf(stderr, "the CreatiVision needs MOSRUN_BIOS=<its 2 KiB BIOS>\n");
+			return 2;
+		}
+		static struct Creativision crv;
+		if (!crvLoad(&crv, bios, data, size, !getenv("MOSRUN_NTSC"))) {
+			printf("NOT LOADED\n");
+			return 3;
+		}
+		static const bool none[CRV_INPUTS];
+		for (int f = 0; f < frames; f++) {
+			crvRunFrame(&crv, none);
+			soundCrc = crc32(soundCrc, (const Bytef*) crv.sound, (uInt) (crv.soundFrames * 2 * sizeof(int16_t)));
+		}
+		pictureCrc = crc32(pictureCrc, crv.picture, sizeof(crv.picture));
+		FILE* f = getenv("MOSRUN_PGM") ? fopen(getenv("MOSRUN_PGM"), "wb") : NULL;
+		if (f) {
+			fprintf(f, "P6\n%d %d\n255\n", CRV_WIDTH, CRV_HEIGHT);
+			for (int i = 0; i < CRV_WIDTH * CRV_HEIGHT; i++) {
+				uint32_t const color = crvColor(crv.picture[i]);
+				fputc(color >> 16 & 0xFF, f);
+				fputc(color >> 8 & 0xFF, f);
+				fputc(color & 0xFF, f);
+			}
+			fclose(f);
+		}
 	} else if (dot && !strcasecmp(dot, ".bin")) {
 		size_t biosSize = 0;
 		uint8_t* bios = getenv("MOSRUN_BIOS") ? readFile(getenv("MOSRUN_BIOS"), &biosSize) : NULL;
@@ -95,7 +127,7 @@ int main(int argc, char** argv) {
 			writeShades(getenv("MOSRUN_PGM"), gm.picture, GM_WIDTH, GM_HEIGHT);
 		}
 	} else {
-		fprintf(stderr, "%s: a Supervision game is a .sv or .ws, a Gamate game a .bin\n", argv[1]);
+		fprintf(stderr, "%s: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin\n", argv[1]);
 		return 2;
 	}
 	printf("picture %08lx sound %08lx\n", pictureCrc, soundCrc);
