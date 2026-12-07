@@ -101,7 +101,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"TMS9918A at 60 Hz. Changing it restarts the console.",
 		NULL, "system", { { "pal", "Europe and Australia (50 Hz)" }, { "ntsc", "Japan (60 Hz)" }, { NULL, NULL } }, "pal" },
 	{ "arq_mos_sv_palette", "LCD Palette", NULL,
-		"The Supervision's or Gamate's four shades: greys, the Gamate's green, or a Game Boy's screen.",
+		"The Supervision's or Gamate's four shades: greys, amber, the Gamate's green, or a Game Boy's screen.",
 		NULL, "video", { { "Grey", NULL }, { "Game Boy", NULL }, { "Game Boy Pocket", NULL }, { "Game Boy Light", NULL },
 		{ "Amber", NULL }, { "Gamate", NULL }, { NULL, NULL } }, "Grey" },
 	{ "arq_mos_sv_ghosting", "LCD Ghosting", NULL,
@@ -110,9 +110,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "video", { { "disabled", "Off" }, { "25", "25%" }, { "half", "50%" }, { "75", "75%" }, { "enabled", "100%" },
 		{ NULL, NULL } }, "disabled" },
 	{ "arq_mos_crv_clicks", "CreatiVision Sound Chip Clicks", "Sound Chip Clicks",
-		"On: the sound chip as MAME has it. The keyboard scan's writes reach its volume, so quiet stretches click "
-		"faintly a few times a second in many games and all the time in a few, and each channel sounds only on "
-		"its wave's high half, which makes the sound quieter. Which a real console does isn't known.",
+		"On: the sound chip as MAME has it, so the keyboard scan clicks in quiet stretches (a few to dozens of "
+		"times a second) and the sound is quieter. Which a real console does isn't known.",
 		NULL, "audio", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "disabled" },
 	{ "arq_mos_turbo_period", "Turbo Button Period", NULL,
 		"Frames per press while a turbo button is held: X for A, Y for B.",
@@ -122,15 +121,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_mos_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "On" },
-	{ "arq_mos_gm_link", "Link Mode", NULL,
-		"The Gamate's link cable, for its two-player games. Together, for netplay: both Gamates on every device, "
-		"the second on controller 2 or the second player; changing it restarts them. Separate: one Gamate per "
-		"device over netplay's packets, set when the game starts; over Wi-Fi most link games play badly this "
-		"way. Off: one Gamate.",
+	{ "arq_mos_gm_link", "Link Mode", "Mode",
+		"The Gamate's link cable, for its two-player games. Together: both Gamates on every device, the second "
+		"on controller 2 or the second player, restarted when this changes; Separate: one Gamate per device over "
+		"netplay, set when the game starts, and most link games play badly this way over Wi-Fi; Off: one Gamate.",
 		NULL, "link", { { "together", "Together" }, { "separate", "Separate" }, { "off", "Off" }, { NULL, NULL } }, "off" },
-	{ "arq_mos_gm_link_timing", "Gamate Link Timing", NULL,
-		"Standard: smooth over Wi-Fi, for games that wait for each other. Exact: in step like a real cable, "
-		"slower over Wi-Fi. Both players pick the same; applies when the game starts.",
+	{ "arq_mos_gm_link_timing", "Gamate Link Timing", "Gamate Timing",
+		"Standard is smooth over Wi-Fi, for games that wait for each other; Exact keeps the two in step like a "
+		"real cable, slower over Wi-Fi. Both players pick the same, and it applies when the game starts.",
 		NULL, "link", { { "standard", "Standard" }, { "exact", "Exact" }, { NULL, NULL } }, "standard" },
 	{ "arq_mos_gm_link_screen", "Screen Layout", NULL,
 		"How the screens are arranged. R2 changes it while playing.",
@@ -152,14 +150,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Each player's number, faintly, at the top left of their screen.",
 		NULL, "link", { { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_sv_game", "Multicart Game", NULL,
-		"The game a Supervision multicart without a menu plays. Reset moves on to the next one. Changing it "
+		"The game a Supervision multicart without a menu plays; Reset moves on to the next one. Changing it "
 		"restarts the console.",
 		NULL, "media", { { "1", "Game 1" }, { "2", "Game 2" }, { "3", "Game 3" }, { "4", "Game 4" }, { "5", "Game 5" },
 		{ "6", "Game 6" }, { "7", "Game 7" }, { "8", "Game 8" }, { NULL, NULL } }, "1" },
 	{ "arq_mos_channel_selection", "Channel Selection", NULL,
-		"Shows a switch below for each channel, to hear one or a few on their own: for ripping music or "
-		"a closer listen. Only the sound changes; the game plays on the same, so netplay, run-ahead and "
-		"states aren't affected. Off plays everything.",
+		"Shows a switch below for each channel, to hear one or a few on their own for ripping music or a "
+		"closer listen; Off plays everything. Only the sound changes, so netplay, run-ahead and states aren't "
+		"affected.",
 		NULL, "advanced", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_mos_channel_sv_square1", "Square 1", NULL, "The Supervision's first square channel.", NULL, "advanced", CHANNEL_VALUES, "On" },
 	{ "arq_mos_channel_sv_square2", "Square 2", NULL, "The Supervision's second square channel.", NULL, "advanced", CHANNEL_VALUES, "On" },
