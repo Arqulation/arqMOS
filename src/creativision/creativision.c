@@ -171,9 +171,21 @@ static inline int32_t crvMix(const struct Creativision* crv, bool const bipolar)
 static inline void crvSoundStep(struct Creativision* crv) {
 	struct CrvMachine* m = &crv->m;
 	uint8_t output[4];
-	crvPsgClock(&m->psg, output);
-	// Each way its own copy of the sum, so the usual one runs as fast as it did before the option
-	m->sum += crv->mameSound ? crvMix(crv, false) : crvMix(crv, true);
+	// Each way its own copy of the step and sum, so the usual one runs as fast as it did before the option
+	if (crv->mameSound) {
+		// MAME's sound chip starts with every period 0 and gives the noise its period only when the noise's
+		// register is written, so until then the noise shifts every step: a hiss wherever the keyboard scan
+		// turns its volume up and the game hasn't set the noise (BASIC never does).
+		if (!m->noiseSet) {
+			m->psg.noise.counter = 0;
+			m->psg.noise.flip = 0;
+		}
+		crvPsgClock(&m->psg, output);
+		m->sum += crvMix(crv, false);
+	} else {
+		crvPsgClock(&m->psg, output);
+		m->sum += crvMix(crv, true);
+	}
 	if (++m->summed == CRV_SAMPLE_CYCLES / 16) {
 		if (crv->soundFrames < (int) (sizeof(crv->sound) / sizeof(*crv->sound) / 2)) {
 			int16_t const sample = (int16_t) (m->sum / m->summed);
@@ -206,6 +218,8 @@ static void crvPsgTake(struct Creativision* crv, uint8_t data) {
 		data = (uint8_t) (0x90 | psg->latch.channel << 5 | (data & 15));
 	}
 	crvPsgWrite(psg, data);
+	// A byte that leaves the noise's register latched has written it
+	crv->m.noiseSet |= psg->latch.channel == 3 && !psg->latch.type;
 	// The SN76489A takes 32 of its clock's cycles over a byte, READY low meanwhile
 	crv->m.busy = 32;
 	crvReady(crv, 0);

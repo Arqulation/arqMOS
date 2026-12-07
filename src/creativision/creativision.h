@@ -70,6 +70,9 @@ struct CrvMachine {
 	// Cycles towards the next sound step, and the steps being summed
 	int32_t soundCycles, sum, summed;
 	uint8_t frameDone;
+	// Whether the noise's register has been written since power-on (MAME's chip, for Sound Chip Clicks,
+	// starts with a noise period of 0 and keeps it until then)
+	uint8_t noiseSet;
 };
 
 struct Creativision {
