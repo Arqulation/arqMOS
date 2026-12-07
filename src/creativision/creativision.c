@@ -339,6 +339,12 @@ void crvReset(struct Creativision* crv) {
 	memcpy(m->vdp.vram, vram, sizeof(vram));
 	m->vdp.lines = crv->pal ? TMS9918_LINES_PAL : TMS9918_LINES_NTSC;
 	crvVdpPower(crv);
+	// The VDP starts where MAME's does, so games see its frame flag on the same cycle as there: MAME
+	// begins at the start of vertical blank and raises the flag partway into the second line below the
+	// picture. In the shared chip's count (0 the first line shown, the flag as line 192 begins) that is
+	// line 203 and 75.6 of the VDP's clocks late, found from where MAME's flag falls in its traces.
+	m->vdp.io.vcounter = 203;
+	m->vdpBehind = -(int64_t) (75.6 * 2000000);
 	crvPsgPower(&m->psg);
 	m->ready = 1;
 	m->cpu.p = FLAG_U | FLAG_I;
