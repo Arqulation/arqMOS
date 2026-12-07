@@ -3,7 +3,7 @@
 set(APP_ID arq_mos)
 set(APP_NAME arqMOS)
 set(APP_WORDMARK ARQMOS)
-set(APP_ACCENT Teal)
+set(APP_ACCENT "Hot Pink")
 set(APP_JAVA_PACKAGE org.arq_mos.app)
 set(APP_JAVA_CLASS Arq_mos)
 # Its version, and how it's built: the CMake option that turns it on, and its target.
