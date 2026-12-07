@@ -1198,6 +1198,20 @@ static const struct { unsigned key; int input; } crvKeyboard[] = {
 	{ RETROK_RCTRL, CRV_P1_BUTTON2 }, { RETROK_TAB, CRV_P2_BUTTON2 }, { RETROK_MINUS, CRV_P2_BUTTON1 },
 };
 
+// The keyboard's keys as its callback last gave them. A key plays only while the callback has it down
+// and it's held, so where a frontend has the keyboard play the buttons instead (the app's Buttons, not
+// its Typing), its keys don't also press the console's.
+static bool crvKeyDown[RETROK_LAST];
+static bool crvKeyCallback;
+
+static void crvKeyEvent(bool down, unsigned keycode, uint32_t character, uint16_t modifiers) {
+	(void) character;
+	(void) modifiers;
+	if (keycode < RETROK_LAST) {
+		crvKeyDown[keycode] = down;
+	}
+}
+
 // A CreatiVision frame: each pad its joystick and buttons (B button 1, A button 2), Start, Select, L and
 // R the keys most games ask for, L3 the console's Reset key; and the keyboard's keys.
 static void runCreativision(void) {
@@ -1225,7 +1239,10 @@ static void runCreativision(void) {
 		held[CRV_KEY_2] |= input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R) != 0;
 	}
 	for (size_t i = 0; i < sizeof(crvKeyboard) / sizeof(*crvKeyboard); i++) {
-		if (input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, crvKeyboard[i].key)) {
+		unsigned const key = crvKeyboard[i].key;
+		if (!input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, key)) {
+			crvKeyDown[key] = false;
+		} else if (crvKeyDown[key] || !crvKeyCallback) {
 			held[crvKeyboard[i].input] = true;
 		}
 	}
@@ -1562,6 +1579,10 @@ static bool loadCreativision(const uint8_t* data, size_t size) {
 		crvColors[i] = (uint16_t) ((color >> 8 & 0xF800) | (color >> 5 & 0x07E0) | (color >> 3 & 0x001F));
 	}
 	crvLoaded = true;
+	// The keyboard is the console's: the app starts in its Typing with it, as for any computer's keyboard
+	memset(crvKeyDown, 0, sizeof(crvKeyDown));
+	struct retro_keyboard_callback keyboard = { crvKeyEvent };
+	crvKeyCallback = environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
 	setCreativisionMemoryMaps();
 	readInputOptions();
 	giveDescriptors();

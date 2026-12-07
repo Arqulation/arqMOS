@@ -135,9 +135,12 @@ achievement hook (`app/`):
 Run `arq_mos game.sv` (or a `.ws`, `.bin`, `.zip` or `.7z` file), or drop a game on the window. Esc,
 a controller's Hotkey + X or a right-click opens the menu. The keyboard plays with the arrow keys
 (D-pad), X and Z (A and B), S and A (turbo A and B), Enter and Backspace (Start and Select), and 1 and
-2 (L2 and R2). The app's settings are in `~/.config/arq_mos/frontend.cfg`, the core's options in
-`~/.config/arq_mos/arq_mos.cfg`; the Gamate BIOS goes in `~/.config/arq_mos/system`, and states,
-screenshots and cheats in `~/.local/share/arq_mos`.
+2 (L2 and R2). With a CreatiVision game it types on the console's keyboard instead (Shift and Ctrl are
+button 1 and button 2, F10 the Reset key, and Esc goes to the game too, so a right-click opens the
+menu); Insert switches between typing and the buttons. The app's settings are in
+`~/.config/arq_mos/frontend.cfg`, the core's options in `~/.config/arq_mos/arq_mos.cfg`; the Gamate and
+CreatiVision BIOSes go in `~/.config/arq_mos/system`, and states, screenshots and cheats in
+`~/.local/share/arq_mos`.
 
 ## Diagnostics
 
