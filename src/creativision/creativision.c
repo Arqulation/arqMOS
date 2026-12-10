@@ -421,6 +421,11 @@ bool crvLoadState(struct Creativision* crv, const void* in, size_t size) {
 		return false;
 	}
 	memcpy(&crv->m, in, sizeof(crv->m));
+	// A state from a file or a netplay host may hold anything: Arqulators' CPU, sound chip and VDP each
+	// bring theirs into range (no change to one this core saved)
+	crvCpuLoaded(&crv->m.cpu);
+	crvPsgLoaded(&crv->m.psg);
+	crvVdpLoaded(crv);
 	return true;
 }
 
