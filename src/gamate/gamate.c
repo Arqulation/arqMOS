@@ -522,11 +522,55 @@ void gmSave(const struct Gamate* gm, void* out) {
 	memcpy(out, &gm->m, sizeof(gm->m));
 }
 
+static int32_t within(int32_t value, int32_t low, int32_t high) {
+	return value < low ? low : value > high ? high : value;
+}
+
+// The most cycles a step runs: a held CPU's 64 at a time (an instruction is at most 8)
+enum { STEP_MOST = 64 };
+
+// A state from a file or a netplay host may hold anything. What picks from a table, sets a shift or
+// counts towards a value it waits for is brought into the range the machine gives it, so the state
+// can't reach outside the machine or hold it up for good; a state this core saved stays as it was.
+static __attribute__((cold)) void machineLoaded(struct Gamate* gm) {
+	M.nmi = M.nmi != 0;
+	M.irq = M.irq != 0;
+	M.waiting = M.waiting != 0;
+	M.stopped = M.stopped != 0;
+	// The VRAM address register is 13 bits and the plane one ($5004's top bit)
+	M.vramAddress &= 0x1fff;
+	M.plane &= 1;
+	// The protection counts 8 bits in and takes the byte at the 9th write, and reads its answer back
+	// a bit at a time, the 8th ending it
+	M.protectionPassed = M.protectionPassed != 0;
+	M.protectionFailed = M.protectionFailed != 0;
+	M.protectionReady = M.protectionReady != 0;
+	uint8_t const lastBit = M.protectionReady && !M.protectionPassed ? 7 : 8;
+	M.protectionBit = M.protectionBit < lastBit ? M.protectionBit : lastBit;
+	ay8910Loaded(&M.ay);
+	M.rxBits &= 7;
+	M.outBits &= 7;
+	// A frame (or one stopped at the link's limit) runs at most a step past its end, as many passes
+	// of the LCD as it has; the timer is at most its period away and at most a step past 0; the CPU is
+	// held for no longer than this Gamate is switched on after the other
+	M.frameCycles = within(M.frameCycles, 0, GM_FRAME_CYCLES + STEP_MOST - 1);
+	M.line = within(M.line, 0, GM_PASSES);
+	M.irqLeft = within(M.irqLeft, -STEP_MOST, IRQ_PERIOD);
+	M.irqPending = M.irqPending != 0;
+	M.held = within(M.held, 0, gm->switchedOnLater > 0 ? gm->switchedOnLater : 0);
+	// The sound's 16 cycles to a tick and 4 ticks to a sample, and what 3 ticks can sum to
+	M.soundCycles &= 15;
+	M.summed &= 3;
+	M.sumLeft = within(M.sumLeft, 0, 3 * 3 * ayLevel[15]);
+	M.sumRight = within(M.sumRight, 0, 3 * 3 * ayLevel[15]);
+}
+
 bool gmLoadState(struct Gamate* gm, const void* in, size_t size) {
 	if (size < sizeof(gm->m)) {
 		return false;
 	}
 	memcpy(&gm->m, in, sizeof(gm->m));
+	machineLoaded(gm);
 	cpuFromMachine(gm);
 	return true;
 }

@@ -29,3 +29,6 @@ struct Ay8910 {
 void ay8910Write(struct Ay8910*, uint8_t value);
 // One clock
 void ay8910Cycle(struct Ay8910*);
+// After a save state is put back: what it says brought into the range the chip gives it (no change to
+// a state the chip saved itself)
+void ay8910Loaded(struct Ay8910*);
