@@ -440,14 +440,74 @@ void svSave(const struct Supervision* sv, void* out) {
 	memcpy(out, &sv->m, sizeof(sv->m));
 }
 
+static int32_t within(int32_t value, int32_t low, int32_t high) {
+	return value < low ? low : value > high ? high : value;
+}
+
+// The most clocks a step takes: an instruction's 8 and the longest video DMA it can start (4096
+// bytes, 5 every 6 clocks)
+enum { STEP_MOST = 8 + 4096 * 6 / 5 };
+// The most a channel adds to a sound tick
+enum { CHANNEL_MOST = 15 << 8 };
+
+// A state from a file or a netplay host may hold anything. What picks from a table, sets a shift or
+// counts towards a value it waits for is brought into the range the machine gives it, so the state
+// can't reach outside the machine or hold it up for good; a state this core saved stays as it was.
+static __attribute__((cold)) void machineLoaded(struct Supervision* sv) {
+	M.nmi = M.nmi != 0;
+	M.irq = M.irq != 0;
+	M.waiting = M.waiting != 0;
+	M.stopped = M.stopped != 0;
+	M.timerOn = M.timerOn != 0;
+	M.timerShot = M.timerShot != 0;
+	M.dmaFinished = M.dmaFinished != 0;
+	if (M.game >= sv->games) {
+		M.game = 0;
+	}
+	// The timer is at most 256 x 16384 clocks away and at most a step past 0; a frame runs at most a
+	// step past its end, held for at most a step; the sound's 32 clocks to a tick, and the 61ths
+	M.timerLeft = within(M.timerLeft, -STEP_MOST, 0x100 * 0x4000);
+	M.frameCycles = within(M.frameCycles, 0, STEP_MOST);
+	M.stall = within(M.stall, 0, STEP_MOST);
+	M.soundCycles &= 31;
+	if (M.frameRemainder < 0 || M.frameRemainder >= SV_FPS) {
+		M.frameRemainder = 0;
+	}
+	// The channels' counters within what they count to (a square's 11-bit period, the noise's 8 to 128
+	// ticks, the DMA's 8 to 32 and its 8192 nibbles), their lengths at most 256 frames, their shapes,
+	// volumes and banks within their bits
+	for (int j = 0; j < 2; j++) {
+		struct SvSquare* c = &M.square[j];
+		c->waveform &= 3;
+		c->volume &= 15;
+		c->size &= 0x7ff;
+		c->pos &= 0x7ff;
+		c->count = c->count < 0x100 ? c->count : 0x100;
+	}
+	struct SvNoise* n = &M.noise;
+	n->volume &= 15;
+	n->value = n->value != 0;
+	n->period = (uint16_t) within(n->period, 8, 128);
+	n->timer &= 127;
+	n->count = n->count < 0x100 ? n->count : 0x100;
+	struct SvDma* d = &M.dma;
+	d->bank &= 7;
+	d->period = (uint16_t) within(d->period, 8, 32);
+	d->timer &= 31;
+	d->size = d->size < 0x2000 ? d->size : 0x2000;
+	d->pos = d->pos < 0x2000 ? d->pos : 0x2000;
+	// What 3 ticks of the three channels on a side can sum to, and the 4 ticks to a sample
+	M.sumLeft = within(M.sumLeft, 0, 3 * 3 * CHANNEL_MOST);
+	M.sumRight = within(M.sumRight, 0, 3 * 3 * CHANNEL_MOST);
+	M.summed &= 3;
+}
+
 bool svLoadState(struct Supervision* sv, const void* in, size_t size) {
 	if (size < sizeof(sv->m)) {
 		return false;
 	}
 	memcpy(&sv->m, in, sizeof(sv->m));
-	if (M.game >= sv->games) {
-		M.game = 0;
-	}
+	machineLoaded(sv);
 	cpuFromMachine(sv);
 	return true;
 }
