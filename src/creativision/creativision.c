@@ -410,6 +410,36 @@ void crvSave(const struct Creativision* crv, void* out) {
 	memcpy(out, &crv->m, sizeof(crv->m));
 }
 
+static int64_t crvWithin(int64_t value, int64_t low, int64_t high) {
+	return value < low ? low : value > high ? high : value;
+}
+
+// The rest of a loaded state, the same way: the PIA's flags and READY 0 or 1, the sound chip's busy
+// time and the counts to a sound step and a sample within theirs, with what two steps can sum to, and
+// the VDP no further behind the CPU than its longest step (a line), so a frame always ends. And the
+// sprites of the line being drawn, which the VDP's Loaded leaves: where the VDP puts them (X less 32
+// with the early clock, Y less 256 from $E0 up, a line down) and their colours 0 to 15.
+static __attribute__((cold)) void crvMachineLoaded(struct Creativision* crv) {
+	struct CrvMachine* m = &crv->m;
+	m->cra &= 0x3F;
+	m->crb &= 0x3F;
+	m->irqB1 = m->irqB1 != 0;
+	m->ready = m->ready != 0;
+	m->noiseSet = m->noiseSet != 0;
+	m->busy = (int32_t) crvWithin(m->busy, 0, 32);
+	m->vdpBehind = crvWithin(m->vdpBehind, -684 * (int64_t) 2000000, 0);
+	m->soundCycles &= 15;
+	if (m->summed < 0 || m->summed >= CRV_SAMPLE_CYCLES / 16) {
+		m->summed = 0;
+	}
+	m->sum = (int32_t) crvWithin(m->sum, -2 * 4 * crvLevels[0], 2 * 4 * crvLevels[0]);
+	for (int n = 0; n < 4; n++) {
+		m->vdp.sprite.objects[n].x = (int32_t) crvWithin(m->vdp.sprite.objects[n].x, -32, 255);
+		m->vdp.sprite.objects[n].y = (int32_t) crvWithin(m->vdp.sprite.objects[n].y, -31, 0xd0);
+		m->vdp.sprite.objects[n].color &= 15;
+	}
+}
+
 // A state of the other region's machine isn't loaded: its frames are another length
 bool crvLoadState(struct Creativision* crv, const void* in, size_t size) {
 	if (size < sizeof(crv->m)) {
@@ -426,6 +456,7 @@ bool crvLoadState(struct Creativision* crv, const void* in, size_t size) {
 	crvCpuLoaded(&crv->m.cpu);
 	crvPsgLoaded(&crv->m.psg);
 	crvVdpLoaded(crv);
+	crvMachineLoaded(crv);
 	return true;
 }
 
