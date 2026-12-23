@@ -143,6 +143,10 @@ menu); Insert switches between typing and the buttons. The app's settings are in
 CreatiVision BIOSes go in `~/.config/arq_mos/system`, and states, screenshots and cheats in
 `~/.local/share/arq_mos`.
 
+The app's netplay connects to another arq_mos, or to RetroArch running the same version of this core:
+a host in the app takes either, though not both in one session, and Join a RetroArch Host joins one of
+RetroArch's.
+
 ## Diagnostics
 
 `mosrun <game> [frames]` runs a game headless with no buttons pressed and prints a CRC of the last
@@ -165,7 +169,6 @@ at the top of `tests/coretest.c`.
   full speed.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
   tape), and the VDP's colours are the TMS9918A's for both regions.
-- The app's netplay connects only to another arq_mos, not to RetroArch.
 
 ## Credits
 
