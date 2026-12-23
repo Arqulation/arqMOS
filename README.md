@@ -164,7 +164,7 @@ at the top of `tests/coretest.c`.
   within about a frame, and the network takes about that long. With Standard, a game that gives the
   other Gamate about 3.6 frames to answer the start of a two-player game doesn't always start one, and
   seldom does past about 20 ms each way. With Exact it does, but every game slows down: between two
-  handhelds over Wi-Fi, to about 50 fps at best, and well below on a busy network. Together, which
+  handhelds over Wi-Fi, to about 56 fps at best, and well below on a busy network. Together, which
   runs both Gamates on each device and sends only the buttons through netplay's rollback, plays all of
   them at full speed.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
