@@ -7,7 +7,7 @@ set(APP_ACCENT "Hot Pink")
 set(APP_JAVA_PACKAGE org.arq_mos.app)
 set(APP_JAVA_CLASS Arq_mos)
 # Its version, and how it's built: the CMake option that turns it on, and its target.
-set(APP_VERSION 1.0)
+set(APP_VERSION 1.1)
 set(APP_BUILD_OPTION ARQ_MOS_APP)
 set(APP_BUILD_TARGET arq_mos-app)
 # For the desktop: what it is, and the files it opens.
