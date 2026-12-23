@@ -128,8 +128,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"netplay, set when the game starts, and most link games play badly this way over Wi-Fi; Off: one Gamate.",
 		NULL, "link", { { "together", "Together" }, { "separate", "Separate" }, { "off", "Off" }, { NULL, NULL } }, "off" },
 	{ "arq_mos_gm_link_timing", "Gamate Link Timing", "Gamate Timing",
-		"Standard is smooth over Wi-Fi, for games that wait for each other; Exact keeps the two in step like a "
-		"real cable, slower over Wi-Fi. Both players pick the same, and it applies when the game starts.",
+		"Standard keeps full speed, but a slow network can make a game drop the link; Exact keeps the two in step, "
+		"and slows down instead. Both players pick the same, and it applies when the game starts.",
 		NULL, "link", { { "standard", "Standard" }, { "exact", "Exact" }, { NULL, NULL } }, "standard" },
 	{ "arq_mos_gm_link_screen", "Screen Layout", NULL,
 		"How the screens are arranged. R2 changes it while playing.",
@@ -745,7 +745,9 @@ static void gamateNetplay(bool separate, bool exact) {
 	gmSeparate = separate;
 	// Either Gamate sends whenever it likes: bytes over a frame apart don't wait for one that was late
 	arqCableSeparateLongestGap(GM_FRAME_CYCLES);
-	gamate.cable = arqCableSeparate(environ_cb, separate, exact, GM_CABLE_LOOKAHEAD, "arqMOS Gamate link 4", "Gamate link cable");
+	// Exact swaps bytes every half frame: games give up on answers that take much longer
+	arqCableSeparateInterval(GM_FRAME_CYCLES / 2);
+	gamate.cable = arqCableSeparate(environ_cb, separate, exact, GM_CABLE_LOOKAHEAD, "arqMOS Gamate link 5", "Gamate link cable");
 }
 
 // RetroArch after 1.22.2 says which netplay client this device is: 0 the host, then the devices that
