@@ -108,7 +108,8 @@ for `arq_nes_`.
     cmake --build build --target arq_mos_libretro
 
 This makes `arq_mos_libretro.so`; `libretro/arq_mos_libretro.info` goes in RetroArch's info directory.
-Each release carries the core for x86-64 and 64-bit ARM Linux, with the AppImages and the APK.
+Each release carries the core for x86-64, 64-bit ARM and ARMv7 Linux and for Android, with the
+AppImages and the APK.
 
 For RetroArch on Android, build with the NDK. The core is then named `arq_mos_libretro_android.so`:
 
