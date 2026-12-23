@@ -5,7 +5,9 @@
 
 #include "ay8910.h"
 #include "../w65c02.h"
+#include "cable.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -29,7 +31,6 @@ enum {
 };
 
 // Bytes from the network waiting to arrive
-enum { GM_INCOMING = 64 };
 
 // The sound channels, to mute: the AY's three squares (noise mixes into them) as A, B and C.
 enum { GM_CHANNEL_A = 1, GM_CHANNEL_B = 2, GM_CHANNEL_C = 4 };
@@ -75,26 +76,10 @@ struct Gamate {
 	// real consoles never do, and a game that times its link by its timer depends on it).
 	struct Gamate* link;
 	int32_t switchedOnLater;
-	// Or the network: each byte sent, with when (in cycles, counted from load); and the bytes come in,
-	// each due on this side's same count, with the last one's when it was sent and was due.
-	void (*send)(void* context, uint8_t byte, uint32_t sent);
-	// Called a few times a frame to take in what the network has brought; and, at the limit, to wait
-	// a little for the other Gamate (false: no more waiting this frame).
-	void (*poll)(void* context);
-	bool (*wait)(void* context);
-	// Exact timing: not to run past this cycle (as gmNow counts), where the other Gamate has got plus a
-	// lead; and whether the frame was stopped there, to carry on in the next call.
-	bool limited;
-	uint32_t limit;
-	bool midFrame;
-	void* sendContext;
-	struct {
-		uint8_t byte;
-		uint32_t due;
-	} incoming[GM_INCOMING];
-	int incomingCount;
-	uint32_t frames, lastSent, lastDue;
-	bool haveLast;
+	// Or a cable to another device's Gamate (Arqulators' common/cable.h), or NULL: its ticks are cycles
+	// run since the Gamate was loaded.
+	const struct ArqCable* cable;
+	uint32_t frames;
 	// The frame's picture (in the four shades, 0 lightest) and sound (stereo pairs).
 	uint8_t picture[GM_WIDTH * GM_HEIGHT];
 	int16_t sound[2 * 640];
@@ -105,15 +90,10 @@ struct Gamate {
 bool gmLoad(struct Gamate* gm, const uint8_t* bios, const uint8_t* rom, size_t size);
 void gmUnload(struct Gamate* gm);
 void gmReset(struct Gamate* gm);
-// One frame, with the buttons held through it; false if it stopped at the link's limit (the next call
-// carries on).
-bool gmRunFrame(struct Gamate* gm, uint8_t buttons);
-// This Gamate's time: cycles run since it was loaded.
-uint32_t gmNow(const struct Gamate* gm);
-// A byte from the other Gamate over the network, sent at that cycle of its count, due at that cycle
-// of this one's (now, for Standard timing): it arrives then with an NMI (at once if that's past), but
-// no sooner after the byte before than it was sent after it.
-void gmLinkReceive(struct Gamate* gm, uint8_t byte, uint32_t sent, uint32_t due);
+// The least cycles from a byte's last bit going out to its coming in on a cable to another device.
+enum { GM_CABLE_LOOKAHEAD = 256 };
+// One frame, with the buttons held through it.
+void gmRunFrame(struct Gamate* gm, uint8_t buttons);
 // A frame of two Gamates joined by the link cable, run an instruction at a time each.
 void gmRunLinked(struct Gamate* first, struct Gamate* second, uint8_t buttonsFirst, uint8_t buttonsSecond);
 size_t gmStateSize(void);

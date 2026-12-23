@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "linkmode.h"
 #include "options.h"
 #include "migrate.h"
 #include "supervision/supervision.h"
@@ -737,181 +738,14 @@ static void readGamateLink(bool loading) {
 	}
 }
 
-// Link Mode Separate: this Gamate's cable to the other player's over netplay's packets. The host and
-// the first player to join are linked. Each side counts link time from when they paired and sends
-// every byte with the time it went. With Exact timing each also says how far it has got eight times a
-// frame, and neither runs more than GM_LEAD past the other: a byte from the one ahead arrives at its
-// time, one from the one behind at most GM_LEAD late (its spacing kept), as the link games need. A
-// side held at the limit waits within its frame for the other, slowing the game rather than
-// breaking it. Standard leaves each side at its own pace, a byte arriving as soon as it comes.
-static retro_netpacket_send_t gmSend;
-static retro_netpacket_poll_receive_t gmPoll;
-static bool gmPartnered, gmExact;
-static uint16_t gmPartner;
-// This Gamate's time when the two paired, and the frames run without getting past the limit
-static uint32_t gmOrigin;
-static int gmStalled;
-enum { GM_PACKET_BYTE = 1, GM_PACKET_TIME = 2 };
-enum { GM_LEAD = GM_FRAME_CYCLES };
-// Frames held at the limit before running on alone (the other player paused or gone): 3 seconds
-enum { GM_STALL_FRAMES = 180 };
-// Waiting at the limit, up to this long a frame (ms)
-enum { GM_WAIT_MS = 50 };
-
-static void put32(uint8_t* to, uint32_t value) {
-	to[0] = (uint8_t) value;
-	to[1] = (uint8_t) (value >> 8);
-	to[2] = (uint8_t) (value >> 16);
-	to[3] = (uint8_t) (value >> 24);
-}
-
-static uint32_t get32(const uint8_t* from) {
-	return (uint32_t) from[0] | (uint32_t) from[1] << 8 | (uint32_t) from[2] << 16 | (uint32_t) from[3] << 24;
-}
-
-static void gamateNetSend(void* context, uint8_t byte, uint32_t sent) {
-	(void) context;
-	if (gmSend && gmPartnered) {
-		uint8_t packet[6] = { GM_PACKET_BYTE, byte };
-		put32(packet + 2, sent - gmOrigin);
-		gmSend(RETRO_NETPACKET_RELIABLE | RETRO_NETPACKET_FLUSH_HINT, packet, sizeof(packet), gmPartner);
-	}
-}
-
-static void gamateNetTime(void) {
-	if (gmSend && gmPartnered && gmExact) {
-		uint8_t packet[5] = { GM_PACKET_TIME };
-		put32(packet + 1, gmNow(&gamate) - gmOrigin);
-		gmSend(RETRO_NETPACKET_RELIABLE | RETRO_NETPACKET_FLUSH_HINT, packet, sizeof(packet), gmPartner);
-	}
-}
-
-// Linked from now: link time starts here, and with Exact the limit waits for the other's first word
-static void gamatePaired(void) {
-	gmPartnered = true;
-	gmOrigin = gmNow(&gamate);
-	gmStalled = 0;
-	gamate.incomingCount = 0;
-	gamate.haveLast = false;
-	gamate.limited = gmExact;
-	gamate.limit = gmNow(&gamate) + GM_LEAD;
-	gamateNetTime();
-}
-
-static void gamateUnpaired(void) {
-	gmPartnered = false;
-	gamate.incomingCount = 0;
-	gamate.limited = false;
-}
-
-static void gamateNetPoll(void* context) {
-	(void) context;
-	if (gmPoll) {
-		gmPoll();
-	}
-	gamateNetTime();
-}
-
-// At the limit: waiting for the other Gamate, up to GM_WAIT_MS in a frame
-static struct timespec gmWaitStart;
-static bool gmWaitStarted;
-
-static bool gamateNetWait(void* context) {
-	(void) context;
-	if (!gmPoll) {
-		return false;
-	}
-	struct timespec now;
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	if (!gmWaitStarted) {
-		gmWaitStart = now;
-		gmWaitStarted = true;
-	}
-	long const waited = (now.tv_sec - gmWaitStart.tv_sec) * 1000000L + (now.tv_nsec - gmWaitStart.tv_nsec) / 1000;
-	if (waited > GM_WAIT_MS * 1000L) {
-		return false;
-	}
-	struct timespec const nap = { 0, 200000 };
-	nanosleep(&nap, NULL);
-	gmPoll();
-	return true;
-}
-
-static void RETRO_CALLCONV gamateNetStart(uint16_t self, retro_netpacket_send_t send, retro_netpacket_poll_receive_t poll) {
-	gmSend = send;
-	gmPoll = poll;
-	gmPartner = 0;
-	// A player who joins is linked to the host; the host waits for the first to join
-	if (self != 0) {
-		gamatePaired();
-	} else {
-		gamateUnpaired();
-	}
-	struct retro_message message = { self ? "Gamate link cable: joined to the host's Gamate" : "Gamate link cable: waiting for a player to join", 240 };
-	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
-}
-
-static void RETRO_CALLCONV gamateNetReceive(const void* data, size_t size, uint16_t from) {
-	const uint8_t* packet = data;
-	if (!gmPartnered || from != gmPartner || !size) {
-		return;
-	}
-	if (packet[0] == GM_PACKET_BYTE && size >= 6) {
-		uint32_t const sent = gmOrigin + get32(packet + 2);
-		gmLinkReceive(&gamate, packet[1], sent, gmExact ? sent : gmNow(&gamate));
-	} else if (packet[0] == GM_PACKET_TIME && size >= 5 && gmExact) {
-		uint32_t const limit = gmOrigin + get32(packet + 1) + GM_LEAD;
-		if (!gamate.limited || (int32_t) (limit - gamate.limit) > 0) {
-			gamate.limit = limit;
-		}
-		gamate.limited = true;
-	}
-}
-
-static void RETRO_CALLCONV gamateNetStop(void) {
-	gmSend = NULL;
-	gmPoll = NULL;
-	gamateUnpaired();
-}
-
-static bool RETRO_CALLCONV gamateNetConnected(uint16_t player) {
-	if (gmPartnered) {
-		return false;
-	}
-	gmPartner = player;
-	gamatePaired();
-	struct retro_message message = { "Gamate link cable: a player joined", 180 };
-	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
-	return true;
-}
-
-static void RETRO_CALLCONV gamateNetDisconnected(uint16_t player) {
-	if (gmPartnered && player == gmPartner) {
-		gamateUnpaired();
-		struct retro_message message = { "Gamate link cable: the other player left", 180 };
-		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
-	}
-}
-
-// Netplay's packets for Link Mode Separate, else (NULL) its usual netplay. The version names the
-// timing, so RetroArch pairs only players who chose the same.
+// Link Mode Separate: this Gamate's cable to the other player's over netplay's packets (Arqulators'
+// docs/LINK.md), else its usual netplay. The number in the name goes up when what's sent changes, and
+// the timing is added to it, so RetroArch pairs only players whose two match.
 static void gamateNetplay(bool separate, bool exact) {
-	static const struct retro_netpacket_callback exactCallbacks = {
-		gamateNetStart, gamateNetReceive, gamateNetStop, NULL, gamateNetConnected, gamateNetDisconnected,
-		"arqMOS Gamate link 3 exact",
-	};
-	static const struct retro_netpacket_callback standardCallbacks = {
-		gamateNetStart, gamateNetReceive, gamateNetStop, NULL, gamateNetConnected, gamateNetDisconnected,
-		"arqMOS Gamate link 3 standard",
-	};
 	gmSeparate = separate;
-	gmExact = separate && exact;
-	gamate.send = separate ? gamateNetSend : NULL;
-	gamate.poll = separate ? gamateNetPoll : NULL;
-	gamate.wait = gmExact ? gamateNetWait : NULL;
-	gamate.limited = false;
-	gamate.midFrame = false;
-	environ_cb(RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE, !separate ? NULL : exact ? (void*) &exactCallbacks : (void*) &standardCallbacks);
+	// Either Gamate sends whenever it likes: bytes over a frame apart don't wait for one that was late
+	arqCableSeparateLongestGap(GM_FRAME_CYCLES);
+	gamate.cable = arqCableSeparate(environ_cb, separate, exact, GM_CABLE_LOOKAHEAD, "arqMOS Gamate link 4", "Gamate link cable");
 }
 
 // RetroArch after 1.22.2 says which netplay client this device is: 0 the host, then the devices that
@@ -1106,23 +940,11 @@ static void runGamate(void) {
 	}
 	handheldCheatsApply();
 	if (!gmLinked) {
-		gmWaitStarted = false;
-		bool const whole = gmRunFrame(&gamate, gamateButtons(0));
+		arqCableFrameBegin();
+		gmRunFrame(&gamate, gamateButtons(0));
+		arqCableFrameEnd();
 		if (gamate.soundFrames) {
 			audio_batch_cb(gamate.sound, gamate.soundFrames);
-		}
-		// Held at Exact timing's limit: the last picture again; and if that lasts, on alone
-		gmStalled = whole ? 0 : gmStalled + 1;
-		if (gmStalled > GM_STALL_FRAMES) {
-			gamate.limited = false;
-			gmStalled = 0;
-			struct retro_message message = { "Gamate link cable: the other player isn't answering", 180 };
-			environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
-		}
-		bool dupe = false;
-		if (!whole && environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe) {
-			video_cb(NULL, GM_WIDTH, GM_HEIGHT, GM_WIDTH * sizeof(uint16_t));
-			return;
 		}
 		showLcd(gamate.picture, GM_WIDTH, GM_HEIGHT, NULL);
 		return;

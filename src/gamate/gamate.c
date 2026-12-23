@@ -94,17 +94,24 @@ static void stepVramAddress(struct Gamate* gm) {
 	M.vramAddress = (uint16_t) ((M.vramAddress + (M.lcd & LCD_DOWN ? 0x20 : 1)) & 0x1fff);
 }
 
+// This Gamate's time: cycles run since it was loaded.
+static uint64_t gmNow(const struct Gamate* gm) {
+	return (uint64_t) gm->frames * GM_FRAME_CYCLES + (uint64_t) (int64_t) M.frameCycles;
+}
+
 // The link port's UART: each access to $4C00 sends the transmit register's top bit and shifts it left
 // (zeros after the 8th). The other Gamate latches it, and after 8 bits has the byte at $4800 and an NMI.
 static void linkClock(struct Gamate* gm) {
 	int const bit = M.txData >> 7;
 	M.txData = (uint8_t) (M.txData << 1);
-	// Over the network: each 8 bits go out as a byte, with when in the frame it was sent
+	// Over a cable to another device each 8 bits go as a byte
 	M.outShift = (uint8_t) (M.outShift << 1 | bit);
 	if (++M.outBits == 8) {
 		M.outBits = 0;
-		if (gm->send) {
-			gm->send(gm->sendContext, M.outShift, gmNow(gm));
+		if (gm->cable) {
+			uint64_t const now = gmNow(gm);
+			struct ArqCableEvent const event = { now + GM_CABLE_LOOKAHEAD, ARQ_CABLE_BYTE, M.outShift, 0 };
+			gm->cable->send(gm->cable->context, now, &event);
 		}
 	}
 	struct Gamate* other = gm->link;
@@ -370,17 +377,19 @@ static void frameStart(struct Gamate* gm, uint8_t buttons) {
 	M.line = 0;
 }
 
-uint32_t gmNow(const struct Gamate* gm) {
-	return gm->frames * GM_FRAME_CYCLES + (uint32_t) M.frameCycles;
+// What's come in on a cable to another device
+static void cableLook(struct Gamate* gm) {
+	uint64_t const now = gmNow(gm);
+	gm->cable->progress(gm->cable->context, now);
+	struct ArqCableEvent event;
+	if (gm->cable->receive(gm->cable->context, now, true, &event) && event.kind == ARQ_CABLE_BYTE) {
+		M.rxData = event.value;
+		gm->cpu.nmi = true;
+	}
 }
 
-// One instruction, and what runs beside it: first a byte from the network that's due
+// One instruction, and what runs beside it
 static void step(struct Gamate* gm) {
-	if (gm->incomingCount && (int32_t) (gm->incoming[0].due - gmNow(gm)) <= 0) {
-		M.rxData = gm->incoming[0].byte;
-		gm->cpu.nmi = true;
-		memmove(gm->incoming, gm->incoming + 1, --gm->incomingCount * sizeof(gm->incoming[0]));
-	}
 	{
 		// Held as if not yet switched on: the CPU and its timer wait, the LCD and sound run on
 		int const cycles = M.held > 0 ? (M.held < 64 ? M.held : 64) : w65c02Step(&gm->cpu);
@@ -426,10 +435,6 @@ static void runTo(struct Gamate* gm, int32_t until) {
 	}
 }
 
-// Eight times a frame, a look at the network for bytes that have come in, so an answer that arrives
-// mid-frame is taken in this frame rather than the next
-enum { POLLS = 8 };
-
 static void frameEnd(struct Gamate* gm) {
 	while (M.line < GM_PASSES) {
 		passEnded(gm, M.line++);
@@ -439,43 +444,20 @@ static void frameEnd(struct Gamate* gm) {
 	machineFromCpu(gm);
 }
 
-bool gmRunFrame(struct Gamate* gm, uint8_t buttons) {
-	// A frame stopped at the link's limit carries on where it stopped
-	if (!gm->midFrame) {
-		frameStart(gm, buttons);
-	} else {
-		cpuFromMachine(gm);
-		M.buttons = buttons;
-		gm->soundFrames = 0;
-	}
-	if (gm->poll) {
-		int32_t const slice = GM_FRAME_CYCLES / POLLS;
+// A look at the cable every so many cycles: often enough that bytes sent back to back stay apart
+enum { CABLE_LOOK = 64 };
+
+void gmRunFrame(struct Gamate* gm, uint8_t buttons) {
+	frameStart(gm, buttons);
+	if (gm->cable) {
 		while (M.frameCycles < GM_FRAME_CYCLES) {
-			gm->poll(gm->sendContext);
-			int32_t until = (M.frameCycles / slice + 1) * slice;
-			until = until < GM_FRAME_CYCLES ? until : GM_FRAME_CYCLES;
-			if (gm->limited) {
-				// Not past where the other Gamate has got and the lead it allows; waiting for it, as
-				// long as the frontend lets this frame wait
-				int32_t room = (int32_t) (gm->limit - gmNow(gm));
-				while (room <= 0 && gm->wait && gm->wait(gm->sendContext)) {
-					room = (int32_t) (gm->limit - gmNow(gm));
-				}
-				if (room <= 0) {
-					gm->midFrame = true;
-					machineFromCpu(gm);
-					return false;
-				}
-				until = until < M.frameCycles + room ? until : M.frameCycles + room;
-			}
-			runTo(gm, until);
+			cableLook(gm);
+			runTo(gm, M.frameCycles + CABLE_LOOK < GM_FRAME_CYCLES ? M.frameCycles + CABLE_LOOK : GM_FRAME_CYCLES);
 		}
 	} else {
 		runTo(gm, GM_FRAME_CYCLES);
 	}
-	gm->midFrame = false;
 	frameEnd(gm);
-	return true;
 }
 
 void gmRunLinked(struct Gamate* first, struct Gamate* second, uint8_t buttonsFirst, uint8_t buttonsSecond) {
@@ -493,25 +475,6 @@ void gmRunLinked(struct Gamate* first, struct Gamate* second, uint8_t buttonsFir
 	frameEnd(first);
 	frameEnd(second);
 	first->link = second->link = NULL;
-}
-
-void gmLinkReceive(struct Gamate* gm, uint8_t byte, uint32_t sent, uint32_t due) {
-	if (gm->incomingCount == GM_INCOMING) {
-		return;
-	}
-	// At its time here, or at once if that's past; but never sooner after the byte before than it was
-	// sent after it (within a frame), so bytes don't arrive on top of one another
-	uint32_t const now = gmNow(gm);
-	uint32_t at = (int32_t) (due - now) > 0 ? due : now;
-	uint32_t const gap = sent - gm->lastSent;
-	if (gm->haveLast && gap <= GM_FRAME_CYCLES && (int32_t) (gm->lastDue + gap - at) > 0) {
-		at = gm->lastDue + gap;
-	}
-	gm->haveLast = true;
-	gm->lastSent = sent;
-	gm->lastDue = at;
-	gm->incoming[gm->incomingCount].byte = byte;
-	gm->incoming[gm->incomingCount++].due = at;
 }
 
 size_t gmStateSize(void) {

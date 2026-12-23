@@ -39,7 +39,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_mos STATIC ${CORE_SOURCES})
 target_include_directories(arq_mos PUBLIC src)
-target_link_libraries(arq_mos PUBLIC arqulators-m6502 arqulators-sn76489 arqulators-tms9918 ZLIB::ZLIB m)
+target_link_libraries(arq_mos PUBLIC arqulators-common arqulators-m6502 arqulators-sn76489 arqulators-tms9918 ZLIB::ZLIB m)
 target_compile_options(arq_mos PRIVATE -O3 -falign-functions=64)
 # The machines' parts call each other every cycle: let the compiler inline across their files
 include(CheckIPOSupported)

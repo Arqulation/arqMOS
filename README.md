@@ -45,8 +45,8 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
   Switch Controller Combo (Start + L2 + R2) moves controller 1 to the other Gamate outside netplay,
   and Show Player Numbers marks each screen P1 or P2. Separate runs one Gamate per device over
   netplay's packets (both players pick it before the game starts), with Gamate Link Timing: Standard,
-  each at its own pace, smooth for games that wait for each other; or Exact, the two kept within a
-  frame of each other like a real cable, slower over Wi-Fi.
+  each at its own pace, smooth for games that wait for each other; or Exact, whichever sent last
+  leading and the other just behind it, like a real cable, a little slower over Wi-Fi.
 - VTech CreatiVision games (`.bin` or `.rom`), with its BIOS in the system folder: MAME's
   `crvision.u20` (loose or in `crvision.zip`) or No-Intro's `[BIOS] CreatiVision - Dick Smith Wizzard
   (Europe, Asia).rom` (loose or zipped), or else the FunVision's (MAME's `funboot.rom` or No-Intro's).
@@ -160,13 +160,12 @@ at the top of `tests/coretest.c`.
 - Supervision: how a multicart without a menu picks its game on the hardware isn't known, so the
   Multicart Game option and Reset pick it. There's no link cable.
 - Gamate: Link Mode Separate can't stand in for the cable over Wi-Fi. The games expect each byte
-  within about a frame, and the network takes about that long. Between a Raspberry Pi 5 and a handheld
-  (16-49 ms ping), a game that waits for every answer played at about 79% speed with Standard timing
-  and 90% with Exact; one that trades bytes every frame lost its two Gamates' agreement mid-match with
-  either; and one that gives the other Gamate about 3.6 frames to answer the start of a two-player
-  game started two players 1 time in 3 with Exact, never with Standard. Together, which runs both
-  Gamates on each device and sends only the buttons through netplay's rollback, played all of them at
-  full speed.
+  within about a frame, and the network takes about that long. Between a Raspberry Pi 5 and a
+  handheld over Wi-Fi, a game that waits for every answer and one that trades bytes every frame
+  played with either timing, their matches running slower the longer the network takes. One that
+  gives the other Gamate about 3.6 frames to answer the start of a two-player game doesn't always
+  start one, and seldom does past about 16 ms each way. Together, which runs both Gamates on each
+  device and sends only the buttons through netplay's rollback, plays all of them at full speed.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
   tape), and the VDP's colours are the TMS9918A's for both regions.
 
