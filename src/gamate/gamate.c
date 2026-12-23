@@ -447,13 +447,27 @@ static void frameEnd(struct Gamate* gm) {
 // A look at the cable every so many cycles: often enough that bytes sent back to back stay apart
 enum { CABLE_LOOK = 64 };
 
+static void runCabled(struct Gamate* gm, int32_t until) {
+	while (M.frameCycles < until) {
+		cableLook(gm);
+		runTo(gm, M.frameCycles + CABLE_LOOK < until ? M.frameCycles + CABLE_LOOK : until);
+	}
+}
+
 void gmRunFrame(struct Gamate* gm, uint8_t buttons) {
 	frameStart(gm, buttons);
-	if (gm->cable) {
-		while (M.frameCycles < GM_FRAME_CYCLES) {
-			cableLook(gm);
-			runTo(gm, M.frameCycles + CABLE_LOOK < GM_FRAME_CYCLES ? M.frameCycles + CABLE_LOOK : GM_FRAME_CYCLES);
+	if (gm->cable && gm->cable->again) {
+		static struct Gamate before;
+		for (int32_t end = GM_CABLE_INTERVAL; end <= GM_FRAME_CYCLES; end += GM_CABLE_INTERVAL) {
+			before = *gm;
+			runCabled(gm, end);
+			while (gm->cable->again(gm->cable->context, gmNow(gm))) {
+				*gm = before;
+				runCabled(gm, end);
+			}
 		}
+	} else if (gm->cable) {
+		runCabled(gm, GM_FRAME_CYCLES);
 	} else {
 		runTo(gm, GM_FRAME_CYCLES);
 	}

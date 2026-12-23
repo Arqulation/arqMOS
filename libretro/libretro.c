@@ -746,8 +746,8 @@ static void gamateNetplay(bool separate, bool exact) {
 	// Either Gamate sends whenever it likes: bytes over a frame apart don't wait for one that was late
 	arqCableSeparateLongestGap(GM_FRAME_CYCLES);
 	// Exact swaps bytes every half frame: games give up on answers that take much longer
-	arqCableSeparateInterval(GM_FRAME_CYCLES / 2);
-	gamate.cable = arqCableSeparate(environ_cb, separate, exact, GM_CABLE_LOOKAHEAD, "arqMOS Gamate link 5", "Gamate link cable");
+	arqCableSeparateInterval(GM_CABLE_INTERVAL);
+	gamate.cable = arqCableSeparate(environ_cb, separate, exact, GM_CABLE_LOOKAHEAD, "arqMOS Gamate link 6", "Gamate link cable");
 }
 
 // RetroArch after 1.22.2 says which netplay client this device is: 0 the host, then the devices that

@@ -46,8 +46,8 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
   and Show Player Numbers marks each screen P1 or P2. Separate runs one Gamate per device over
   netplay's packets (both players pick it before the game starts), with Gamate Link Timing: Standard,
   each at its own pace, smooth for games that wait for each other; or Exact, both
-  running half a frame at a time and swapping what they sent, so the network can slow the games but
-  never change what they do (full speed while it takes under about 8 ms each way).
+  running half a frame at a time, swapping what they sent and running it again with that, so the games
+  play as on the cable and the network only slows them (full speed at a few milliseconds each way).
 - VTech CreatiVision games (`.bin` or `.rom`), with its BIOS in the system folder: MAME's
   `crvision.u20` (loose or in `crvision.zip`) or No-Intro's `[BIOS] CreatiVision - Dick Smith Wizzard
   (Europe, Asia).rom` (loose or zipped), or else the FunVision's (MAME's `funboot.rom` or No-Intro's).

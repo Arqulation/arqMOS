@@ -30,8 +30,6 @@ enum {
 	GM_UP = 1, GM_DOWN = 2, GM_LEFT = 4, GM_RIGHT = 8, GM_A = 16, GM_B = 32, GM_START = 64, GM_SELECT = 128,
 };
 
-// Bytes from the network waiting to arrive
-
 // The sound channels, to mute: the AY's three squares (noise mixes into them) as A, B and C.
 enum { GM_CHANNEL_A = 1, GM_CHANNEL_B = 2, GM_CHANNEL_C = 4 };
 
@@ -92,6 +90,8 @@ void gmUnload(struct Gamate* gm);
 void gmReset(struct Gamate* gm);
 // The least cycles from a byte's last bit going out to its coming in on a cable to another device.
 enum { GM_CABLE_LOOKAHEAD = 256 };
+// A cable that has the Gamate run again what it ran without the other's bytes does so this many cycles at a time.
+enum { GM_CABLE_INTERVAL = GM_FRAME_CYCLES / 2 };
 // One frame, with the buttons held through it.
 void gmRunFrame(struct Gamate* gm, uint8_t buttons);
 // A frame of two Gamates joined by the link cable, run an instruction at a time each.
