@@ -24,6 +24,7 @@ struct A2Disk {
 	uint8_t map[A2_QUARTER_TRACKS];  // which of tracks is under each quarter track; 0xFF for none
 	uint8_t bitTime;                 // a bit's length in 125 ns units, 32 on an ordinary disk
 	bool writeProtected;
+	bool sectors13;                  // DOS 3.2's format, which only its own boot ROM starts
 	uint8_t* memory;
 };
 

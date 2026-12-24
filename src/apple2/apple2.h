@@ -13,9 +13,12 @@
 
 // The Apple II Plus: a 6502 at 1.02 MHz, 48 KiB of RAM with a 16 KiB language card in slot 0, a
 // 40-column text and bitmap picture made of 14.3 MHz dots, a speaker the CPU flips, two paddles or a
-// joystick, and a Disk II controller with two drives in slot 6.
+// joystick, and a Disk II controller with two drives in slot 6. And the enhanced IIe: a 65C02, 128 KiB
+// with the extended 80-column card, 80 columns and double resolution.
 
-enum { A2_ROM_SIZE = 0x3000, A2_CHARS_SIZE = 0x800, A2_PROM_SIZE = 0x100 };
+enum A2Model { A2_II_PLUS, A2_IIE };
+
+enum { A2_ROM_SIZE = 0x4000, A2_CHARS_SIZE = 0x1000, A2_PROM_SIZE = 0x100 };
 enum { A2_LINE_CYCLES = 65, A2_LINES = 262, A2_WIDTH = 560, A2_HEIGHT = 192 };
 // The 65th cycle of a line is two of the crystal's clocks longer than the other 64
 #define A2_CRYSTAL 14318181.8
@@ -25,9 +28,10 @@ enum { A2_SAMPLE_CYCLES = 21 };
 #define A2_SOUND_RATE (A2_CPU_CLOCK / A2_SAMPLE_CYCLES)
 
 struct A2Roms {
-	uint8_t system[A2_ROM_SIZE];   // $D000 to $FFFF
-	uint8_t chars[A2_CHARS_SIZE];
+	uint8_t system[A2_ROM_SIZE];   // $C000 to $FFFF; the II Plus's starts at $D000
+	uint8_t chars[A2_CHARS_SIZE];  // the II Plus's is the first 2 KiB
 	uint8_t boot[A2_PROM_SIZE];    // the disk controller's, at $C600
+	uint8_t boot13[A2_PROM_SIZE];  // and the one before it, for 13-sector disks
 	uint8_t logic[A2_PROM_SIZE];   // its state sequencer's
 };
 
@@ -46,12 +50,14 @@ struct A2Drive {
 // All of the machine a state holds, but the disks
 struct A2Machine {
 	struct M6502 cpu;
-	uint8_t ram[0x10000];          // the language card's first $D000 bank is at $C000
+	uint8_t ram[2][0x10000];       // main and the IIe's auxiliary; the first $D000 bank is at $C000
 	uint32_t line, column;         // the beam: column 0 is the first byte shown
 	uint32_t frames;
 	uint8_t text, mixed, page2, hires;
 	uint8_t bus;                   // the byte the video last fetched, which an address nothing answers reads
 	uint8_t key;                   // the last key, bit 7 until it's read
+	// The IIe's switches
+	uint8_t store80, auxRead, auxWrite, auxZero, internal, slot3, internalC8, columns80, altChars, dhires;
 	uint8_t cardRead, cardWrite, cardPrewrite, cardBank1;
 	uint8_t speaker;
 	int32_t soundCycles, soundSum, soundLevel;
@@ -68,9 +74,14 @@ struct A2Machine {
 
 struct Apple2 {
 	struct A2Machine m;
+	enum A2Model model;
+	// Where the CPU reads and writes each page of memory; NULL for $C000 to $CFFF, and for a write to ROM
+	const uint8_t* readPage[256];
+	uint8_t* writePage[256];
 	struct A2Roms roms;
 	struct A2Disk disks[2];
 	uint8_t dots[A2_WIDTH + 16];               // the line being drawn, a dot a byte
+	bool lineDouble;                           // its dots start half a byte early, as 80 columns' do
 	uint8_t picture[A2_WIDTH * A2_HEIGHT];     // each dot a colour, 0 to 15
 	bool lineColor;                            // the line has a colour burst
 	bool frameDone;
@@ -78,6 +89,7 @@ struct Apple2 {
 	int soundFrames;
 };
 
+// Power on, as the model a2->model says, with the ROMs in place
 void a2Power(struct Apple2* a2);
 // The Reset key
 void a2ResetKey(struct Apple2* a2);

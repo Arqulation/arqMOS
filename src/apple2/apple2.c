@@ -5,7 +5,7 @@
 
 #include <string.h>
 
-// The Apple II Plus, a cycle at a time: each cycle the video fetches a byte and draws it, the disk
+// The Apple II Plus and IIe, a cycle at a time: each cycle the video fetches a byte and draws it, the disk
 // controller's sequencer takes two steps, and the CPU uses the bus.
 
 struct Apple2;
@@ -18,27 +18,89 @@ static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value);
 #define M6502_WR(m, a, v) a2Write(m, a, v)
 #define M6502_CMOS 0
 #include "m6502.inc"
+#undef M6502_NAME
+#undef M6502_CMOS
+#define M6502_NAME(x) a2Cmos##x
+#define M6502_CMOS 1
+#include "m6502.inc"
+
+// Puts the memory switches into effect
+static void mapMemory(struct Apple2* a2) {
+	struct A2Machine* m = &a2->m;
+	for (unsigned page = 0; page < 0xC0; page++) {
+		unsigned read = page < 2 ? m->auxZero : m->auxRead, write = page < 2 ? m->auxZero : m->auxWrite;
+		// With 80STORE on, PAGE2 picks the bank of what's shown instead
+		if (m->store80 && ((page >= 0x04 && page < 0x08) || (m->hires && page >= 0x20 && page < 0x40))) {
+			read = write = m->page2;
+		}
+		a2->readPage[page] = m->ram[read] + page * 256;
+		a2->writePage[page] = m->ram[write] + page * 256;
+	}
+	for (unsigned page = 0xD0; page < 0x100; page++) {
+		uint8_t* ram = m->ram[m->auxZero] + (page < 0xE0 && m->cardBank1 ? page - 0x10 : page) * 256;
+		a2->readPage[page] = m->cardRead ? ram : a2->roms.system + (page - 0xC0) * 256;
+		a2->writePage[page] = m->cardWrite ? ram : NULL;
+	}
+}
 
 // Where the video fetches from. Its counters run on through the blanking, 24 states before the first
 // byte shown (and one state twice), and lines past 255 count from 250 again.
-static uint16_t videoAddress(const struct A2Machine* m, bool graphics) {
+static uint16_t videoAddress(const struct A2Machine* m, bool graphics, bool iie) {
 	unsigned const h = m->column < 40 ? 24 + m->column : m->column == 40 ? 0 : m->column - 41;
 	unsigned const v = m->line < 256 ? m->line : m->line - 6;
 	unsigned const row = v >> 6 & 3;
 	unsigned const sum = (13 + (h >> 3 & 7) + (row << 2 | row)) & 15;
 	unsigned address = (h & 7) | sum << 3 | (v >> 3 & 7) << 7;
+	bool const page2 = m->page2 && !m->store80;
 	if (graphics) {
-		return (uint16_t) (address | (v & 7) << 10 | (m->page2 ? 0x4000 : 0x2000));
+		return (uint16_t) (address | (v & 7) << 10 | (page2 ? 0x4000 : 0x2000));
 	}
-	address |= m->page2 ? 0x800 : 0x400;
+	address |= page2 ? 0x800 : 0x400;
 	// The II and II Plus fetch text from $1000 up while the line is blanked
-	return (uint16_t) (m->column >= 40 ? address | 0x1000 : address);
+	return (uint16_t) (m->column >= 40 && !iie ? address | 0x1000 : address);
+}
+
+// The IIe's character ROM has the shapes as they're shown, a dot lit for each 0 from bit 0 up
+static unsigned iieShape(const struct Apple2* a2, uint8_t value) {
+	unsigned code = value;
+	if (!a2->m.altChars && value >= 0x40 && value < 0x80) {
+		// Flashing: the inverse and the ordinary shape by turns
+		code = (value & 0x3F) | (a2->m.frames & 16 ? 0x80 : 0);
+	}
+	return ~a2->roms.chars[code << 3 | (a2->m.line & 7)] & 0x7F;
+}
+
+// A cycle's fourteen dots when each memory bank gives seven: 80 columns and double resolution
+static void drawDouble(struct Apple2* a2, uint8_t aux, uint8_t value, bool text) {
+	struct A2Machine* m = &a2->m;
+	uint8_t* out = a2->dots + m->column * 14;
+	unsigned bits;
+	if (text) {
+		bits = iieShape(a2, aux) | iieShape(a2, value) << 7;
+	} else if (m->hires) {
+		bits = (aux & 0x7F) | (value & 0x7Fu) << 7;
+	} else {
+		// Double low resolution: the auxiliary byte's colours are a dot round from the main one's
+		unsigned const a = m->line & 4 ? aux >> 4 : aux & 15, b = m->line & 4 ? value >> 4 : value & 15;
+		bits = 0;
+		for (unsigned i = 0; i < 7; i++) {
+			bits |= (a >> ((m->column * 14 + i) & 3) & 1) << i | (b >> ((m->column * 14 + i) & 3) & 1) << (i + 7);
+		}
+	}
+	for (int i = 0; i < 14; i++) {
+		out[i] = bits >> i & 1;
+	}
 }
 
 static void drawByte(struct Apple2* a2, uint8_t value, bool text) {
 	struct A2Machine* m = &a2->m;
 	uint8_t* out = a2->dots + m->column * 14;
-	if (text) {
+	if (text && a2->model == A2_IIE) {
+		unsigned const bits = iieShape(a2, value);
+		for (int i = 0; i < 7; i++) {
+			out[2 * i] = out[2 * i + 1] = bits >> i & 1;
+		}
+	} else if (text) {
 		uint8_t bits = a2->roms.chars[(value & 0x3F) << 3 | (m->line & 7)] & 0x7F;
 		// Codes under $40 are inverse, those under $80 flash, about twice a second
 		if (value < 0x40 || (value < 0x80 && m->frames & 16)) {
@@ -81,10 +143,12 @@ static void finishLine(struct Apple2* a2) {
 		}
 		return;
 	}
-	unsigned window = (unsigned) (dots[0] | dots[1] << 1);
+	// Doubled dots leave seven earlier than the rest, which is another place in the colour signal's turn
+	unsigned const phase = a2->lineDouble ? 1 : 0;
+	unsigned window = (unsigned) dots[0] << phase;
 	for (int x = 0; x < A2_WIDTH; x++) {
 		// window holds the dots x - 2 to x + 1 by where each is in the colour signal's turn
-		unsigned const next = (unsigned) (x + 1) & 3;
+		unsigned const next = (x + 1 + phase) & 3;
 		window = (window & ~(1u << next)) | (unsigned) (x + 1 < A2_WIDTH ? dots[x + 1] : 0) << next;
 		out[x] = (uint8_t) window;
 	}
@@ -93,12 +157,18 @@ static void finishLine(struct Apple2* a2) {
 static inline void videoCycle(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	bool const text = m->text || (m->mixed && m->line >= 160 && (m->line < 192 || m->line >= 224));
-	uint8_t const value = m->bus = m->ram[videoAddress(m, !text && m->hires)];
+	uint16_t const address = videoAddress(m, !text && m->hires, a2->model == A2_IIE);
+	uint8_t const value = m->bus = m->ram[0][address];
 	if (m->line < A2_HEIGHT && m->column < 40) {
 		if (!m->column) {
 			a2->lineColor = !m->text;
+			a2->lineDouble = m->columns80 && (text || m->dhires);
 		}
-		drawByte(a2, value, text);
+		if (m->columns80 && (text || m->dhires)) {
+			drawDouble(a2, m->ram[1][address], value, text);
+		} else {
+			drawByte(a2, value, text);
+		}
 		if (m->column == 39) {
 			finishLine(a2);
 		}
@@ -271,6 +341,35 @@ static inline void a2Cycle(struct Apple2* a2) {
 	}
 }
 
+// The IIe's switches from $C000 to $C00F, which writes set
+static void iieSwitch(struct A2Machine* m, unsigned which) {
+	uint8_t* const switches[8] = {
+		&m->store80, &m->auxRead, &m->auxWrite, &m->internal, &m->auxZero, &m->slot3, &m->columns80, &m->altChars,
+	};
+	*switches[which >> 1 & 7] = which & 1;
+}
+
+// And their states, $C011 to $C01F
+static bool iieStatus(const struct A2Machine* m, unsigned which) {
+	switch (which) {
+	case 0x1: return !m->cardBank1;
+	case 0x2: return m->cardRead;
+	case 0x3: return m->auxRead;
+	case 0x4: return m->auxWrite;
+	case 0x5: return m->internal;
+	case 0x6: return m->auxZero;
+	case 0x7: return m->slot3;
+	case 0x8: return m->store80;
+	case 0x9: return m->line < A2_HEIGHT;
+	case 0xA: return m->text;
+	case 0xB: return m->mixed;
+	case 0xC: return m->page2;
+	case 0xD: return m->hires;
+	case 0xE: return m->altChars;
+	default: return m->columns80;
+	}
+}
+
 // $C080 to $C08F: which bank the language card has at $D000, and whether it's read or written. It
 // takes two reads of an odd address in a row to let it be written.
 static void cardSwitch(struct A2Machine* m, unsigned which, bool write) {
@@ -287,11 +386,22 @@ static void cardSwitch(struct A2Machine* m, unsigned which, bool write) {
 static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value) {
 	struct A2Machine* m = &a2->m;
 	unsigned const low = address & 0xFF;
+	bool const iie = a2->model == A2_IIE;
 	switch (low >> 4) {
 	case 0x0:
+		if (iie && write) {
+			iieSwitch(m, low & 15);
+			mapMemory(a2);
+		}
 		return m->key;
 	case 0x1:
+		if (iie && !write && low & 15) {
+			return (uint8_t) (iieStatus(m, low & 15) << 7 | (m->key & 0x7F));
+		}
 		m->key &= 0x7F;
+		if (iie) {
+			return m->key;
+		}
 		break;
 	case 0x3:
 		m->speaker ^= 1;
@@ -310,7 +420,11 @@ static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value
 		case 6: case 7:
 			m->hires = low & 1;
 			break;
+		case 14: case 15:
+			m->dhires = iie && !(low & 1);
+			break;
 		}
+		mapMemory(a2);
 		break;
 	case 0x6: {
 		unsigned const n = low & 7;
@@ -327,6 +441,7 @@ static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value
 		break;
 	case 0x8:
 		cardSwitch(m, low & 15, write);
+		mapMemory(a2);
 		break;
 	case 0xE:
 		diskSwitch(a2, low & 15);
@@ -340,37 +455,57 @@ static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value
 	return m->bus;
 }
 
-// Where the language card's RAM keeps an address from $D000 up
-static inline uint16_t cardAddress(const struct A2Machine* m, uint16_t address) {
-	return address < 0xE000 && m->cardBank1 ? address - 0x1000 : address;
+// $C100 to $CFFF: the cards' ROMs, or the IIe's own
+static uint8_t slotRead(struct Apple2* a2, uint16_t address) {
+	struct A2Machine* m = &a2->m;
+	unsigned const page = address >> 8;
+	if (a2->model == A2_IIE) {
+		// Slot 3's page also turns on the IIe's own ROM from $C800, until $CFFF is read
+		if (page == 0xC3 && !m->slot3) {
+			m->internalC8 = 1;
+		}
+		bool const own = m->internal || (page == 0xC3 && !m->slot3) || (page >= 0xC8 && m->internalC8);
+		if (address == 0xCFFF) {
+			m->internalC8 = 0;
+		}
+		if (own) {
+			return a2->roms.system[address - 0xC000];
+		}
+	}
+	if (page != 0xC6) {
+		return m->bus;
+	}
+	// People with disks of both kinds had a card of each; here it's the card for the disk that's in
+	return (a2->disks[0].sectors13 ? a2->roms.boot13 : a2->roms.boot)[address & 0xFF];
 }
 
 static uint8_t a2Read(struct Apple2* a2, uint16_t address) {
-	struct A2Machine* m = &a2->m;
 	a2Cycle(a2);
-	if (address < 0xC000) {
-		return m->ram[address];
+	const uint8_t* page = a2->readPage[address >> 8];
+	if (page) {
+		return page[address & 0xFF];
 	}
-	if (address >= 0xD000) {
-		return m->cardRead ? m->ram[cardAddress(m, address)] : a2->roms.system[address - 0xD000];
-	}
-	if (address < 0xC100) {
-		return io(a2, address, false, 0);
-	}
-	return address >> 8 == 0xC6 ? a2->roms.boot[address & 0xFF] : m->bus;
+	return address < 0xC100 ? io(a2, address, false, 0) : slotRead(a2, address);
 }
 
 static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value) {
-	struct A2Machine* m = &a2->m;
 	a2Cycle(a2);
-	if (address < 0xC000) {
-		m->ram[address] = value;
-	} else if (address >= 0xD000) {
-		if (m->cardWrite) {
-			m->ram[cardAddress(m, address)] = value;
-		}
-	} else if (address < 0xC100) {
+	uint8_t* page = a2->writePage[address >> 8];
+	if (page) {
+		page[address & 0xFF] = value;
+	} else if (address >= 0xC000 && address < 0xC100) {
 		io(a2, address, true, value);
+	} else if (address >= 0xC100 && address < 0xD000) {
+		slotRead(a2, address);
+	}
+}
+
+static void resetCpu(struct Apple2* a2) {
+	mapMemory(a2);
+	if (a2->model == A2_IIE) {
+		a2CmosReset(a2, &a2->m.cpu);
+	} else {
+		a2CpuReset(a2, &a2->m.cpu);
 	}
 }
 
@@ -380,22 +515,29 @@ void a2ResetKey(struct Apple2* a2) {
 	if (m->motor && !m->motorOff) {
 		m->motorOff = (uint32_t) A2_CPU_CLOCK;
 	}
-	a2CpuReset(a2, &m->cpu);
+	if (a2->model == A2_IIE) {
+		m->store80 = m->auxRead = m->auxWrite = m->auxZero = m->internal = m->slot3 = m->internalC8 = 0;
+		m->columns80 = m->altChars = m->dhires = 0;
+		m->page2 = m->hires = 0;
+		m->cardRead = m->cardBank1 = m->cardPrewrite = 0;
+		m->cardWrite = 1;
+	}
+	resetCpu(a2);
 }
 
 void a2Power(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	memset(m, 0, sizeof(*m));
 	// The RAM chips come up in stripes, which the start-up code relies on not being a warm start
-	for (unsigned i = 0; i < sizeof(m->ram); i++) {
-		m->ram[i] = i & 2 ? 0x00 : 0xFF;
+	for (unsigned i = 0; i < 0x10000; i++) {
+		m->ram[0][i] = m->ram[1][i] = i & 2 ? 0x00 : 0xFF;
 	}
 	m->text = 1;
 	m->random = 0x2A6D365B;
 	m->cardBank1 = 0;
 	m->cardWrite = 1;
 	m->cpu.p = FLAG_U | FLAG_I;
-	a2CpuReset(a2, &m->cpu);
+	resetCpu(a2);
 }
 
 bool a2Key(struct Apple2* a2, uint8_t ascii) {
@@ -417,8 +559,14 @@ void a2RunFrame(struct Apple2* a2, const struct A2Input* input) {
 	}
 	a2->soundFrames = 0;
 	a2->frameDone = false;
-	while (!a2->frameDone) {
-		a2CpuStep(a2, &m->cpu);
+	if (a2->model == A2_IIE) {
+		while (!a2->frameDone) {
+			a2CmosStep(a2, &m->cpu);
+		}
+	} else {
+		while (!a2->frameDone) {
+			a2CpuStep(a2, &m->cpu);
+		}
 	}
 }
 

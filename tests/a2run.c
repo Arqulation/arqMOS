@@ -7,9 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-// a2run <folder of ROMs> <disk, or -> [frames] [picture.ppm] [keys]: runs the Apple II Plus headless and
+// a2run <folder of ROMs> <disk, or -> [frames] [picture.ppm] [keys]: runs an Apple II headless and
 // prints the text screen, where it stopped and a hash of the picture. keys are typed from frame 600 on, one
-// every 20 frames (~ is Return, ^ waits 60). The ROMs are the files of MAME's apple2p and diskii13 sets.
+// every 20 frames (~ is Return, ! the Reset key, ^ waits 60). The ROMs are the files of
+// MAME's apple2p, apple2ee and a2diskiing sets. A2RUN_IIE=1 runs the enhanced IIe instead.
 
 static size_t readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
 	char path[4096];
@@ -30,11 +31,19 @@ int main(int argc, char** argv) {
 	static struct Apple2 a2;
 	static const char* const parts[6] = { "341-0011.d0", "341-0012.d8", "341-0013.e0", "341-0014.e8", "341-0015.f0", "341-0020-00.f8" };
 	bool ok = true;
-	for (int i = 0; i < 6; i++) {
-		ok &= readInto(argv[1], parts[i], a2.roms.system + i * 0x800, 0x800) == 0x800;
+	a2.model = getenv("A2RUN_IIE") ? A2_IIE : A2_II_PLUS;
+	if (a2.model == A2_IIE) {
+		ok &= readInto(argv[1], "342-0304-a.e10", a2.roms.system, 0x2000) == 0x2000;
+		ok &= readInto(argv[1], "342-0303-a.e8", a2.roms.system + 0x2000, 0x2000) == 0x2000;
+		ok &= readInto(argv[1], "342-0265-a.chr", a2.roms.chars, 0x1000) == 0x1000;
+	} else {
+		for (int i = 0; i < 6; i++) {
+			ok &= readInto(argv[1], parts[i], a2.roms.system + 0x1000 + i * 0x800, 0x800) == 0x800;
+		}
+		ok &= readInto(argv[1], "341-0036.chr", a2.roms.chars, 0x800) == 0x800;
 	}
-	ok &= readInto(argv[1], "341-0036.chr", a2.roms.chars, 0x800) == 0x800;
 	ok &= readInto(argv[1], "341-0027-a.p5", a2.roms.boot, 0x100) == 0x100;
+	readInto(argv[1], "341-0009.bin", a2.roms.boot13, 0x100);
 	ok &= readInto(argv[1], "341-0028-a.rom", a2.roms.logic, 0x100) == 0x100;
 	if (!ok) {
 		fprintf(stderr, "ROMs missing from %s\n", argv[1]);
@@ -57,7 +66,9 @@ int main(int argc, char** argv) {
 	for (int f = 0; f < frames; f++) {
 		if (*keys && f >= nextKey) {
 			nextKey = f + (*keys == '^' ? 60 : 20);
-			if (*keys != '^') {
+			if (*keys == '!') {
+				a2ResetKey(&a2);
+			} else if (*keys != '^') {
 				a2Key(&a2, *keys == '~' ? 13 : (uint8_t) *keys);
 			}
 			keys++;
@@ -75,7 +86,7 @@ int main(int argc, char** argv) {
 		char line[41] = { 0 };
 		bool any = false;
 		for (int x = 0; x < 40; x++) {
-			uint8_t const c = a2.m.ram[0x400 + (y & 7) * 0x80 + (y >> 3) * 40 + x] & 0x7F;
+			uint8_t const c = a2.m.ram[0][0x400 + (y & 7) * 0x80 + (y >> 3) * 40 + x] & 0x7F;
 			line[x] = (char) (c < 0x20 ? c + 0x40 : c);
 			any |= line[x] != ' ';
 		}
@@ -83,8 +94,8 @@ int main(int argc, char** argv) {
 			printf("| %s\n", line);
 		}
 	}
-	printf("pc %04x track %.2f motor %d text %d mixed %d hires %d page2 %d sound %u picture %016llx\n", a2.m.cpu.pc,
-		a2.m.drives[0].quarter / 4.0, a2.m.motor, a2.m.text, a2.m.mixed, a2.m.hires, a2.m.page2, flips, (unsigned long long) hash);
+	printf("pc %04x track %.2f motor %d text %d mixed %d hires %d page2 %d cols80 %d dhires %d sound %u picture %016llx\n", a2.m.cpu.pc,
+		a2.m.drives[0].quarter / 4.0, a2.m.motor, a2.m.text, a2.m.mixed, a2.m.hires, a2.m.page2, a2.m.columns80, a2.m.dhires, flips, (unsigned long long) hash);
 	FILE* out = argc > 4 && *argv[4] ? fopen(argv[4], "wb") : NULL;
 	if (out) {
 		fprintf(out, "P6\n%d %d\n255\n", A2_WIDTH, A2_HEIGHT * 2);

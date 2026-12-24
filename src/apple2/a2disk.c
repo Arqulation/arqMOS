@@ -185,12 +185,32 @@ static bool madeTracks(struct A2Disk* disk, const uint8_t* data, bool nibbles, b
 	return true;
 }
 
+// Whether track 0 has DOS 3.2's address marks (D5 AA B5) and none of DOS 3.3's (D5 AA 96)
+static bool has13Sectors(const struct A2Disk* disk) {
+	if (disk->map[0] == 0xFF) {
+		return false;
+	}
+	const struct A2Track* track = &disk->tracks[disk->map[0]];
+	uint32_t last = 0;
+	bool found = false;
+	for (uint32_t i = 0; i < track->count + 23; i++) {
+		uint32_t const at = i % track->count;
+		last = (last << 1 | (track->bits[at >> 3] >> (~at & 7) & 1)) & 0xFFFFFF;
+		if (last == 0xD5AA96) {
+			return false;
+		}
+		found |= last == 0xD5AAB5;
+	}
+	return found;
+}
+
 bool a2DiskOpen(struct A2Disk* disk, const uint8_t* data, size_t size, const char* name) {
 	memset(disk, 0, sizeof(*disk));
 	memset(disk->map, 0xFF, sizeof(disk->map));
 	disk->bitTime = 32;
 	if (size >= 12 && (!memcmp(data, "WOZ1\xFF\n\r\n", 8) || !memcmp(data, "WOZ2\xFF\n\r\n", 8))) {
 		if (wozOpen(disk, data, size)) {
+			disk->sectors13 = has13Sectors(disk);
 			return true;
 		}
 		a2DiskClose(disk);
