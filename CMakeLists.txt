@@ -15,6 +15,8 @@ set(CORE_SOURCES
 	src/gamate/gamate.c
 	src/gamate/ay8910.c
 	src/creativision/creativision.c
+	src/apple2/apple2.c
+	src/apple2/a2disk.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -51,6 +53,8 @@ endif()
 # Headless runner for games and test ROMs
 add_executable(mosrun tests/mosrun.c)
 target_link_libraries(mosrun arq_mos m)
+add_executable(a2run tests/a2run.c)
+target_link_libraries(a2run arq_mos m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)

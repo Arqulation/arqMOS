@@ -1,0 +1,90 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef ARQ_MOS_APPLE2_H
+#define ARQ_MOS_APPLE2_H
+
+#include "a2disk.h"
+#include "m6502.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// The Apple II Plus: a 6502 at 1.02 MHz, 48 KiB of RAM with a 16 KiB language card in slot 0, a
+// 40-column text and bitmap picture made of 14.3 MHz dots, a speaker the CPU flips, two paddles or a
+// joystick, and a Disk II controller with two drives in slot 6.
+
+enum { A2_ROM_SIZE = 0x3000, A2_CHARS_SIZE = 0x800, A2_PROM_SIZE = 0x100 };
+enum { A2_LINE_CYCLES = 65, A2_LINES = 262, A2_WIDTH = 560, A2_HEIGHT = 192 };
+// The 65th cycle of a line is two of the crystal's clocks longer than the other 64
+#define A2_CRYSTAL 14318181.8
+#define A2_CPU_CLOCK (A2_CRYSTAL * A2_LINE_CYCLES / (14 * A2_LINE_CYCLES + 2))
+#define A2_FPS (A2_CPU_CLOCK / (A2_LINE_CYCLES * A2_LINES))
+enum { A2_SAMPLE_CYCLES = 21 };
+#define A2_SOUND_RATE (A2_CPU_CLOCK / A2_SAMPLE_CYCLES)
+
+struct A2Roms {
+	uint8_t system[A2_ROM_SIZE];   // $D000 to $FFFF
+	uint8_t chars[A2_CHARS_SIZE];
+	uint8_t boot[A2_PROM_SIZE];    // the disk controller's, at $C600
+	uint8_t logic[A2_PROM_SIZE];   // its state sequencer's
+};
+
+// What the player holds: the paddles from 0 to 255 and the three buttons
+struct A2Input {
+	uint8_t paddle[4];
+	bool button[3];
+};
+
+struct A2Drive {
+	uint8_t quarter;      // the head's quarter track
+	uint32_t at;          // the next bit to pass it
+	uint8_t recent;       // the last bits read, for the noise a long run of 0s turns into
+};
+
+// All of the machine a state holds, but the disks
+struct A2Machine {
+	struct M6502 cpu;
+	uint8_t ram[0x10000];          // the language card's first $D000 bank is at $C000
+	uint32_t line, column;         // the beam: column 0 is the first byte shown
+	uint32_t frames;
+	uint8_t text, mixed, page2, hires;
+	uint8_t bus;                   // the byte the video last fetched, which an address nothing answers reads
+	uint8_t key;                   // the last key, bit 7 until it's read
+	uint8_t cardRead, cardWrite, cardPrewrite, cardBank1;
+	uint8_t speaker;
+	int32_t soundCycles, soundSum, soundLevel;
+	uint32_t paddleTime[4];        // cycles left of each paddle's timer
+	uint32_t paddleValue[4];
+	uint8_t button[3];
+	// The disk controller
+	struct A2Drive drives[2];
+	uint8_t phases, drive, motor, q6, q7, shift, sequence, latch;
+	uint32_t motorOff;             // cycles until the drive stops after it's turned off, 0 when it isn't stopping
+	uint32_t bitTime;              // how far into a bit the head is, in 125 ns units
+	uint32_t random;
+};
+
+struct Apple2 {
+	struct A2Machine m;
+	struct A2Roms roms;
+	struct A2Disk disks[2];
+	uint8_t dots[A2_WIDTH + 16];               // the line being drawn, a dot a byte
+	uint8_t picture[A2_WIDTH * A2_HEIGHT];     // each dot a colour, 0 to 15
+	bool lineColor;                            // the line has a colour burst
+	bool frameDone;
+	int16_t sound[2 * 2048];
+	int soundFrames;
+};
+
+void a2Power(struct Apple2* a2);
+// The Reset key
+void a2ResetKey(struct Apple2* a2);
+void a2RunFrame(struct Apple2* a2, const struct A2Input* input);
+// A key's ASCII code goes down; false while the one before hasn't been read
+bool a2Key(struct Apple2* a2, uint8_t ascii);
+// 0x00rrggbb
+uint32_t a2Color(unsigned index);
+
+#endif
