@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
+#include "apple2core.h"
 #include "linkmode.h"
 #include "options.h"
 #include "migrate.h"
@@ -25,8 +26,8 @@
 // The libretro core: one of the 6502 family's consoles at a time, by the game loaded. The Watara
 // Supervision and the Bit Corporation Gamate, which came from arqNES with their code unchanged, each
 // with its four-shade LCD drawn in a palette and its sound at the console's own rate, played with one
-// pad (two Gamates on a link cable with two); and the VTech CreatiVision, with its two joysticks and
-// its keyboard.
+// pad (two Gamates on a link cable with two); the VTech CreatiVision, with its two joysticks and
+// its keyboard; and the Apple II (apple2core.c).
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -97,6 +98,10 @@ static struct OptionChoice onOffChoices[] = {
 // hides the options that do nothing for the game loaded or with the others' values. The sections and
 // their order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator.
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_mos_a2_model", "Apple II Model", "Model",
+		"Auto: an enhanced IIe, or a II Plus for a disk that says it's only for the computers before the IIe. A few "
+		"old games need the II Plus. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "iie", "Apple IIe" }, { "iiplus", "Apple II Plus" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_crv_region", "CreatiVision Region", "Region",
 		"The CreatiVision sold in Europe and Australia, with the TMS9929A at 50 Hz, or Japan's, with the "
 		"TMS9918A at 60 Hz. Changing it restarts the console.",
@@ -110,6 +115,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"need it.",
 		NULL, "video", { { "disabled", "Off" }, { "25", "25%" }, { "half", "50%" }, { "75", "75%" }, { "enabled", "100%" },
 		{ NULL, NULL } }, "disabled" },
+	{ "arq_mos_a2_picture", "Apple II Screen", "Screen",
+		"A colour television's picture, or a monochrome monitor's, which 80-column text is clearer on.",
+		NULL, "video", { { "color", "Colour" }, { "white", "White" }, { "green", "Green" }, { "amber", "Amber" }, { NULL, NULL } }, "color" },
 	{ "arq_mos_crv_clicks", "CreatiVision Sound Chip Clicks", "Sound Chip Clicks",
 		"On: the sound chip as MAME has it, so the keyboard scan clicks in quiet stretches (a few to dozens of "
 		"times a second) and the sound is quieter. Which a real console does isn't known.",
@@ -122,6 +130,22 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_mos_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "On" },
+	{ "arq_mos_a2_osk", "On-Screen Keyboard", NULL,
+		"Select opens the Apple II's keyboard over the picture. A presses a key, and Y holds one down until it's pressed "
+		"again.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_a2_key_up", "D-Pad Up Key", "D-Pad Up", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_a2_key_down", "D-Pad Down Key", "D-Pad Down", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_a2_key_left", "D-Pad Left Key", "D-Pad Left", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_a2_key_right", "D-Pad Right Key", "D-Pad Right", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_a2_key_start", "Start Button Key", "Start Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "Return" },
+	{ "arq_mos_a2_key_x", "X Button Key", "X Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "Space" },
+	{ "arq_mos_a2_key_y", "Y Button Key", "Y Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "Esc" },
+	{ "arq_mos_a2_key_l", "L Button Key", "L Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "1" },
+	{ "arq_mos_a2_key_r", "R Button Key", "R Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "2" },
+	{ "arq_mos_a2_key_l2", "L2 Button Key", "L2 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_a2_key_l3", "L3 Button Key", "L3 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_a2_key_r3", "R3 Button Key", "R3 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_gm_link", "Link Mode", "Mode",
 		"The Gamate's link cable, for its two-player games. Together: both Gamates on every device, the second "
 		"on controller 2 or the second player, restarted when this changes; Separate: one Gamate per device over "
@@ -175,10 +199,11 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 };
 
 static struct retro_core_option_v2_category categories[] = {
-	{ "system", "System", "The CreatiVision's region." },
-	{ "video", "Video", "The handhelds' LCD: its shades and how slowly it changes." },
+	{ "system", "System", "The Apple II's model and the CreatiVision's region." },
+	{ "video", "Video", "The handhelds' LCD, and the Apple II's screen." },
 	{ "audio", "Audio", "The CreatiVision's sound chip." },
-	{ "input", "Input", "Turbo and the D-pad." },
+	{ "input", "Input", "Turbo, the D-pad and the on-screen keyboard." },
+	{ "input_keys", "Input: Keys", "The Apple II keys controller 1's buttons press." },
 	{ "link", "Link", "Two Gamates on a link cable: Link Mode, its timing, and the two screens." },
 	{ "media", "Media and Saves", "A Supervision multicart's game." },
 	{ "advanced", "Advanced", "Switches to mute sound channels, for ripping music." },
@@ -198,6 +223,7 @@ static bool muted(const char* key) {
 
 void retro_set_environment(retro_environment_t cb) {
 	environ_cb = cb;
+	a2cPrepareOptions(optionDefinitions);
 	for (struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		if (!strcmp(d->key, "arq_mos_turbo_period")) {
 			static char periods[TURBO_MOST - TURBO_FEWEST + 1][4];
@@ -260,13 +286,19 @@ void retro_get_system_info(struct retro_system_info* info) {
 	// RetroArch unpacks archives itself, so achievements identify the game inside; a frontend that
 	// hands over a whole archive still has it opened here
 	info->library_name = "arqMOS";
-	info->valid_extensions = "sv|ws|bin|rom";
+	info->valid_extensions = "sv|ws|bin|rom|" A2C_DISKS "|m3u";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
+	if (a2cLoaded()) {
+		info->geometry = (struct retro_game_geometry) { A2C_WIDTH, A2C_HEIGHT, A2C_WIDTH, A2C_HEIGHT, 4.0f / 3.0f };
+		info->timing.fps = a2cFps();
+		info->timing.sample_rate = a2cSoundRate();
+		return;
+	}
 	if (crvLoaded) {
 		info->geometry = (struct retro_game_geometry) { CRV_WIDTH, CRV_HEIGHT, CRV_WIDTH, CRV_HEIGHT, 4.0f / 3.0f };
 		info->timing.fps = CRV_FPS(!crvNtsc);
@@ -288,7 +320,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 // Shows only the options that do something for the game loaded, with the other options' values.
 // Without a game, all of them.
 static bool showOptions(void) {
-	bool const any = !svLoaded && !gmLoaded && !crvLoaded;
+	bool const any = !svLoaded && !gmLoaded && !crvLoaded && !a2cLoaded();
 	bool const channels = optionIs(environ_cb, "arq_mos_channel_selection", "On");
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool const svChannel = !strncmp(d->key, "arq_mos_channel_sv_", 19), gmChannel = !strncmp(d->key, "arq_mos_channel_gm_", 19);
@@ -298,6 +330,11 @@ static bool showOptions(void) {
 			show = channels && (any || (svChannel && svLoaded) || (gmChannel && gmLoaded) || (crvChannel && crvLoaded));
 		} else if (!strcmp(d->key, "arq_mos_sv_palette") || !strcmp(d->key, "arq_mos_sv_ghosting")) {
 			show = any || svLoaded || gmLoaded;
+		} else if (!strncmp(d->key, "arq_mos_a2_", 11)) {
+			show = any || a2cLoaded();
+		} else if (!strcmp(d->key, "arq_mos_turbo_period") || !strcmp(d->key, "arq_mos_opposing") || !strcmp(d->key, "arq_mos_left_stick_dpad") ||
+			!strcmp(d->key, "arq_mos_channel_selection")) {
+			show = !a2cLoaded();
 		} else if (!strcmp(d->key, "arq_mos_crv_region") || !strcmp(d->key, "arq_mos_crv_clicks")) {
 			show = any || crvLoaded;
 		} else if (!strcmp(d->key, "arq_mos_sv_game")) {
@@ -321,6 +358,10 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 }
 
 void retro_reset(void) {
+	if (a2cLoaded()) {
+		a2cReset();
+		return;
+	}
 	if (crvLoaded) {
 		crvReset(&creativision);
 		return;
@@ -1039,6 +1080,32 @@ static void crvKeyEvent(bool down, unsigned keycode, uint32_t character, uint16_
 	}
 }
 
+// The keyboard's keys that are for typing, asked for as input_state_cb is
+static int16_t typedState(unsigned port, unsigned device, unsigned index, unsigned id) {
+	if (!input_state_cb(port, device, index, id)) {
+		crvKeyDown[id < RETROK_LAST ? id : 0] = false;
+		return 0;
+	}
+	return !crvKeyCallback || (id < RETROK_LAST && crvKeyDown[id]);
+}
+
+static void askForKeyboard(void) {
+	memset(crvKeyDown, 0, sizeof(crvKeyDown));
+	struct retro_keyboard_callback keyboard = { crvKeyEvent };
+	crvKeyCallback = environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
+}
+
+static void runApple2(void) {
+	input_poll_cb();
+	readFastForward();
+	bool updated = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		a2cReadOptions();
+	}
+	handheldCheatsApply();
+	a2cRun(video_cb, audio_batch_cb, input_state_cb, typedState);
+}
+
 // A CreatiVision frame: each pad its joystick and buttons (B button 1, A button 2), Start, Select, L and
 // R the keys most games ask for, L3 the console's Reset key; and the keyboard's keys.
 static void runCreativision(void) {
@@ -1094,6 +1161,10 @@ static void runCreativision(void) {
 }
 
 void retro_run(void) {
+	if (a2cLoaded()) {
+		runApple2();
+		return;
+	}
 	if (crvLoaded) {
 		runCreativision();
 		return;
@@ -1407,9 +1478,7 @@ static bool loadCreativision(const uint8_t* data, size_t size) {
 	}
 	crvLoaded = true;
 	// The keyboard is the console's: the app starts in its Typing with it, as for any computer's keyboard
-	memset(crvKeyDown, 0, sizeof(crvKeyDown));
-	struct retro_keyboard_callback keyboard = { crvKeyEvent };
-	crvKeyCallback = environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
+	askForKeyboard();
 	setCreativisionMemoryMaps();
 	readInputOptions();
 	giveDescriptors();
@@ -1486,6 +1555,14 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
 		return false;
 	}
+	if (a2cIsDisk(contentPath)) {
+		if (!a2cLoad(environ_cb, game)) {
+			return false;
+		}
+		askForKeyboard();
+		showOptions();
+		return true;
+	}
 	giveDescriptors();
 	const uint8_t* data;
 	size_t size;
@@ -1512,7 +1589,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 		return loadGamate(data, size);
 	}
-	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin", 360 };
+	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz", 360 };
 	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 	return false;
 }
@@ -1525,6 +1602,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	a2cUnload();
 	crvLoaded = false;
 	if (gmLoaded) {
 		gamateNetplay(false, false);
@@ -1547,6 +1625,9 @@ unsigned retro_get_region(void) {
 
 // A Gamate's state is both Gamates', then this device's session tag
 size_t retro_serialize_size(void) {
+	if (a2cLoaded()) {
+		return a2cStateSize();
+	}
 	if (crvLoaded) {
 		return crvStateSize();
 	}
@@ -1561,6 +1642,9 @@ size_t retro_serialize_size(void) {
 
 bool retro_serialize(void* data, size_t size) {
 	checkNetplay();
+	if (a2cLoaded()) {
+		return size >= a2cStateSize() && a2cSave(data);
+	}
 	if (crvLoaded) {
 		if (size < crvStateSize()) {
 			return false;
@@ -1590,6 +1674,9 @@ bool retro_serialize(void* data, size_t size) {
 
 bool retro_unserialize(const void* data, size_t size) {
 	checkNetplay();
+	if (a2cLoaded()) {
+		return a2cLoadState(data, size);
+	}
 	if (crvLoaded) {
 		return crvLoadState(&creativision, data, size);
 	}
@@ -1652,7 +1739,11 @@ static bool handheldCheatAdd(const char* code) {
 static void handheldCheatsApply(void) {
 	for (int i = 0; i < handheldCheatCount; i++) {
 		uint16_t const a = handheldCheats[i].address;
-		if (crvLoaded) {
+		if (a2cLoaded()) {
+			if (a < 0xC000) {
+				a2cRam()[a] = handheldCheats[i].value;
+			}
+		} else if (crvLoaded) {
 			if (a < 0x1000) {
 				creativision.m.ram[a & 0x3ff] = handheldCheats[i].value;
 			}
@@ -1679,6 +1770,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 }
 
 void* retro_get_memory_data(unsigned id) {
+	if (a2cLoaded()) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? a2cRam() : NULL;
+	}
 	if (crvLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? creativision.m.ram : id == RETRO_MEMORY_VIDEO_RAM ? creativision.m.vdp.vram : NULL;
 	}
@@ -1692,6 +1786,9 @@ void* retro_get_memory_data(unsigned id) {
 }
 
 size_t retro_get_memory_size(unsigned id) {
+	if (a2cLoaded()) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? A2C_RAM_SIZE : 0;
+	}
 	if (crvLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(creativision.m.ram) : id == RETRO_MEMORY_VIDEO_RAM ? sizeof(creativision.m.vdp.vram) : 0;
 	}

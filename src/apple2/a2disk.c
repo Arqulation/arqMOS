@@ -47,6 +47,7 @@ static bool wozOpen(struct A2Disk* disk, const uint8_t* data, size_t size) {
 	if (info[0] >= 2 && info[39] >= 16 && info[39] <= 64) {
 		disk->bitTime = info[39];
 	}
+	disk->machines = info[0] >= 2 ? (uint16_t) le16(info + 40) : 0;
 	for (unsigned t = 0; t < A2_QUARTER_TRACKS; t++) {
 		size_t from, count;
 		if (version == 1) {
@@ -331,10 +332,26 @@ static void put32(uint8_t* p, uint32_t value) {
 	}
 }
 
+size_t a2DiskChangesSize(const struct A2Disk* disk) {
+	size_t size = 0;
+	for (int t = 0; t < A2_QUARTER_TRACKS; t++) {
+		if (disk->tracks[t].changed) {
+			size += 8 + (disk->tracks[t].count + 7) / 8;
+		}
+	}
+	return size ? 8 + size : 0;
+}
+
 // The disk's hash and how many tracks; then for each its number, the first quarter track it's under and how
 // many, its count of bits, and them
-void a2DiskSave(const struct A2Disk* disk, uint8_t out[A2_CHANGES_SIZE]) {
-	memset(out, 0, A2_CHANGES_SIZE);
+bool a2DiskChangesSave(const struct A2Disk* disk, uint8_t* out, size_t size) {
+	if (size < a2DiskChangesSize(disk)) {
+		return false;
+	}
+	memset(out, 0, size);
+	if (!a2DiskChanged(disk)) {
+		return true;
+	}
 	put32(out, disk->hash);
 	uint8_t* at = out + 8;
 	for (int t = 0; t < A2_QUARTER_TRACKS; t++) {
@@ -352,35 +369,58 @@ void a2DiskSave(const struct A2Disk* disk, uint8_t out[A2_CHANGES_SIZE]) {
 		at[1] = (uint8_t) first;
 		at[2] = (uint8_t) under;
 		put32(at + 4, disk->tracks[t].count);
-		memcpy(at + 8, disk->tracks[t].bits, A2_TRACK_ROOM);
-		at += 8 + A2_TRACK_ROOM;
+		size_t const bytes = (disk->tracks[t].count + 7) / 8;
+		memcpy(at + 8, disk->tracks[t].bits, bytes);
+		at += 8 + bytes;
 		out[4]++;
 	}
+	return true;
 }
 
-bool a2DiskLoad(struct A2Disk* disk, const uint8_t in[A2_CHANGES_SIZE]) {
-	if (disk->opened) {
-		copyDisk(disk, disk->opened);
-	}
-	unsigned const count = in[4];
-	if (!count) {
-		return true;
-	}
-	if (le32(in) != disk->hash || count > A2_CHANGES || !keepOpened(disk)) {
+bool a2DiskChangesLoad(struct A2Disk* disk, const uint8_t* in, size_t size) {
+	unsigned const count = size >= 8 ? in[4] : 0;
+	if (count && (le32(in) != disk->hash || count > A2_CHANGES)) {
 		return false;
 	}
+	// All looked at before any is taken
+	bool taken[A2_QUARTER_TRACKS] = { false };
+	const uint8_t* at = in + 8;
+	size_t left = count ? size - 8 : 0;
 	for (unsigned i = 0; i < count; i++) {
-		const uint8_t* at = in + 8 + i * (8 + A2_TRACK_ROOM);
-		uint32_t const bits = le32(at + 4);
-		if (at[0] >= A2_QUARTER_TRACKS || at[1] + at[2] > A2_QUARTER_TRACKS || !bits || bits > A2_TRACK_ROOM * 8) {
-			copyDisk(disk, disk->opened);
+		if (left < 8) {
 			return false;
 		}
+		uint32_t const bits = le32(at + 4);
+		size_t const bytes = ((size_t) bits + 7) / 8;
+		if (at[0] >= A2_QUARTER_TRACKS || taken[at[0]] || at[1] + at[2] > A2_QUARTER_TRACKS || !bits || bits > A2_TRACK_ROOM * 8 || left - 8 < bytes) {
+			return false;
+		}
+		taken[at[0]] = true;
+		at += 8 + bytes;
+		left -= 8 + bytes;
+	}
+	if (count && !keepOpened(disk)) {
+		return false;
+	}
+	if (disk->opened) {
+		memcpy(disk->map, disk->opened->map, sizeof(disk->map));
+		for (int t = 0; t < A2_QUARTER_TRACKS; t++) {
+			if (disk->tracks[t].changed && !taken[t]) {
+				disk->tracks[t].count = disk->opened->tracks[t].count;
+				disk->tracks[t].changed = false;
+				memcpy(disk->tracks[t].bits, disk->opened->tracks[t].bits, A2_TRACK_ROOM);
+			}
+		}
+	}
+	at = in + 8;
+	for (unsigned i = 0; i < count; i++) {
 		struct A2Track* track = &disk->tracks[at[0]];
-		track->count = bits;
+		track->count = le32(at + 4);
 		track->changed = true;
-		memcpy(track->bits, at + 8, A2_TRACK_ROOM);
+		size_t const bytes = (track->count + 7) / 8;
+		memcpy(track->bits, at + 8, bytes);
 		memset(disk->map + at[1], at[0], at[2]);
+		at += 8 + bytes;
 	}
 	return true;
 }

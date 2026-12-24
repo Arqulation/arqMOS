@@ -137,7 +137,7 @@ static void drawByte(struct Apple2* a2, uint8_t value, bool text) {
 static void finishLine(struct Apple2* a2) {
 	uint8_t* out = a2->picture + a2->m.line * A2_WIDTH;
 	const uint8_t* dots = a2->dots;
-	if (!a2->lineColor) {
+	if (!a2->lineColor || a2->mono) {
 		for (int x = 0; x < A2_WIDTH; x++) {
 			out[x] = dots[x] ? 15 : 0;
 		}
@@ -206,7 +206,7 @@ static inline void soundCycle(struct Apple2* a2) {
 static unsigned diskBit(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	struct A2Drive* drive = &m->drives[m->drive];
-	const struct A2Disk* disk = &a2->disks[m->drive];
+	const struct A2Disk* disk = a2->disks[m->drive];
 	unsigned bit = 0;
 	uint8_t const index = disk->map[drive->quarter];
 	if (index != 0xFF) {
@@ -231,7 +231,7 @@ static unsigned diskBit(struct Apple2* a2) {
 static void diskWriteBit(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	struct A2Drive* drive = &m->drives[m->drive];
-	struct A2Track* track = a2DiskWritten(&a2->disks[m->drive], drive->quarter);
+	struct A2Track* track = a2->disks[m->drive] ? a2DiskWritten(a2->disks[m->drive], drive->quarter) : NULL;
 	if (track) {
 		if (drive->at >= track->count) {
 			drive->at = 0;
@@ -256,8 +256,8 @@ static inline void diskCycle(struct Apple2* a2) {
 		m->motor = 0;
 		return;
 	}
-	const struct A2Disk* disk = &a2->disks[m->drive];
-	unsigned const bitTime = disk->memory ? disk->bitTime : 32;
+	const struct A2Disk* disk = a2->disks[m->drive];
+	unsigned const bitTime = disk ? disk->bitTime : 32;
 	for (int step = 0; step < 2; step++) {
 		unsigned pulse = 0;
 		m->bitTime += 4;
@@ -266,7 +266,7 @@ static inline void diskCycle(struct Apple2* a2) {
 			if (m->q7) {
 				diskWriteBit(a2);
 			} else {
-				pulse = disk->memory ? diskBit(a2) : 0;
+				pulse = disk ? diskBit(a2) : 0;
 			}
 		}
 		uint8_t const line = m->sequence >> 7;
@@ -283,7 +283,7 @@ static inline void diskCycle(struct Apple2* a2) {
 			m->shift = (uint8_t) (m->shift << 1 | 1);
 			break;
 		case 0xA: case 0xE:
-			m->shift = (uint8_t) (m->shift >> 1 | (disk->memory && disk->writeProtected ? 0x80 : 0));
+			m->shift = (uint8_t) (m->shift >> 1 | (disk && disk->writeProtected ? 0x80 : 0));
 			break;
 		case 0xB: case 0xF:
 			m->shift = m->latch;
@@ -317,8 +317,8 @@ static void moveHead(struct Apple2* a2) {
 	}
 	int quarter = drive->quarter + pull;
 	quarter = quarter < 0 ? 0 : quarter >= A2_QUARTER_TRACKS ? A2_QUARTER_TRACKS - 1 : quarter;
-	const struct A2Disk* disk = &a2->disks[m->drive];
-	uint8_t const from = disk->map[drive->quarter], to = disk->map[quarter];
+	const struct A2Disk* disk = a2->disks[m->drive];
+	uint8_t const from = disk ? disk->map[drive->quarter] : 0xFF, to = disk ? disk->map[quarter] : 0xFF;
 	uint32_t const old = from != 0xFF ? disk->tracks[from].count : 51200, now = to != 0xFF ? disk->tracks[to].count : 51200;
 	// The disk goes on turning, so the head comes to the same part of the new track
 	drive->at = (uint32_t) ((uint64_t) drive->at * now / old % now);
@@ -423,7 +423,8 @@ static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value
 		}
 		m->key &= 0x7F;
 		if (iie) {
-			return m->key;
+			// Bit 7 is a key held now
+			return m->key | (uint8_t) (m->keyDown << 7);
 		}
 		break;
 	case 0x3:
@@ -499,7 +500,7 @@ static uint8_t slotRead(struct Apple2* a2, uint16_t address) {
 		return m->bus;
 	}
 	// People with disks of both kinds had a card of each; here it's the card for the disk that's in
-	return (a2->disks[0].sectors13 ? a2->roms.boot13 : a2->roms.boot)[address & 0xFF];
+	return (a2->disks[0] && a2->disks[0]->sectors13 ? a2->roms.boot13 : a2->roms.boot)[address & 0xFF];
 }
 
 static uint8_t a2Read(struct Apple2* a2, uint16_t address) {
@@ -563,12 +564,69 @@ void a2Power(struct Apple2* a2) {
 	resetCpu(a2);
 }
 
-bool a2Key(struct Apple2* a2, uint8_t ascii) {
-	if (a2->m.key & 0x80) {
-		return false;
+void a2Insert(struct Apple2* a2, unsigned drive, struct A2Disk* disk) {
+	a2->disks[drive & 1] = disk;
+}
+
+// The IIe's keys with two characters, each with the one it has with Shift
+static const char shifted[] = "1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\"`~,<.>/?";
+
+uint8_t a2KeyFor(uint8_t ascii, bool* shift) {
+	*shift = ascii >= 'A' && ascii <= 'Z';
+	if (*shift) {
+		return ascii + 32;
 	}
-	a2->m.key = ascii | 0x80;
-	return true;
+	for (size_t i = 1; i < sizeof(shifted) - 1; i += 2) {
+		if (shifted[i] == ascii) {
+			*shift = true;
+			return (uint8_t) shifted[i - 1];
+		}
+	}
+	return ascii & 0x7F;
+}
+
+// The code a key sends. The II Plus has only capitals.
+static uint8_t keyCode(const struct Apple2* a2, uint8_t key, const struct A2Input* input) {
+	if (key >= 'a' && key <= 'z') {
+		key -= input->shift || !a2->m.capsOff || a2->model != A2_IIE ? 32 : 0;
+	} else if (input->shift) {
+		for (size_t i = 0; i < sizeof(shifted) - 1; i += 2) {
+			if (shifted[i] == key) {
+				key = (uint8_t) shifted[i + 1];
+				break;
+			}
+		}
+	}
+	return input->control && key >= 0x40 && key < 0x7F ? key & 0x1F : key;
+}
+
+// The keyboard at the start of a frame: a key going down is the last key, and one held goes on repeating, on
+// the II Plus as well (its own needed the REPT key held too)
+static void readKeyboard(struct Apple2* a2, const struct A2Input* input) {
+	struct A2Machine* m = &a2->m;
+	m->capsOff ^= input->caps && !m->capsHeld;
+	m->capsHeld = input->caps;
+	m->keyDown = 0;
+	bool pressed = false;
+	for (unsigned key = 0; key < 128; key++) {
+		unsigned const bit = 1u << (key & 7);
+		if (input->keys[key >> 3] & bit) {
+			m->keyDown = 1;
+			if (!(m->keysHeld[key >> 3] & bit)) {
+				m->keyLast = (uint8_t) key;
+				pressed = true;
+			}
+		}
+	}
+	memcpy(m->keysHeld, input->keys, sizeof(m->keysHeld));
+	if (pressed) {
+		m->keyRepeat = 32;
+	} else if (!(m->keysHeld[m->keyLast >> 3] >> (m->keyLast & 7) & 1) || --m->keyRepeat) {
+		return;
+	} else {
+		m->keyRepeat = 4;
+	}
+	m->key = keyCode(a2, m->keyLast, input) | 0x80;
 }
 
 void a2RunFrame(struct Apple2* a2, const struct A2Input* input) {
@@ -580,6 +638,7 @@ void a2RunFrame(struct Apple2* a2, const struct A2Input* input) {
 	for (int i = 0; i < 3; i++) {
 		m->button[i] = input->button[i];
 	}
+	readKeyboard(a2, input);
 	a2->soundFrames = 0;
 	a2->frameDone = false;
 	if (a2->model == A2_IIE) {
@@ -599,4 +658,62 @@ uint32_t a2Color(unsigned index) {
 		0x607203, 0xFF6A3C, 0x9C9C9C, 0xFFA0D0, 0x14F53C, 0xD0DD8D, 0x72FFD0, 0xFFFFFF,
 	};
 	return colors[index & 15];
+}
+
+size_t a2StateSize(void) {
+	return sizeof(struct A2Machine);
+}
+
+void a2Save(const struct Apple2* a2, void* out) {
+	memcpy(out, &a2->m, sizeof(a2->m));
+}
+
+// A state from a file or a netplay host may hold anything: what's used as an index, a count or a switch is
+// brought into range (no change to one this core saved)
+bool a2LoadState(struct Apple2* a2, const void* in, size_t size) {
+	struct A2Machine* m = &a2->m;
+	if (size < sizeof(*m)) {
+		return false;
+	}
+	memcpy(m, in, sizeof(*m));
+	if (a2->model == A2_IIE) {
+		a2CmosLoaded(&m->cpu);
+	} else {
+		a2CpuLoaded(&m->cpu);
+	}
+	m->line %= A2_LINES;
+	m->column %= A2_LINE_CYCLES;
+	uint8_t* const switches[] = {
+		&m->text, &m->mixed, &m->page2, &m->hires, &m->store80, &m->auxRead, &m->auxWrite, &m->auxZero, &m->internal,
+		&m->slot3, &m->internalC8, &m->columns80, &m->altChars, &m->dhires, &m->cardRead, &m->cardWrite,
+		&m->cardPrewrite, &m->cardBank1, &m->capsOff, &m->capsHeld, &m->keyDown, &m->speaker, &m->drive, &m->motor, &m->q6, &m->q7, &m->flux,
+	};
+	for (size_t i = 0; i < sizeof(switches) / sizeof(*switches); i++) {
+		*switches[i] = *switches[i] != 0;
+	}
+	if (a2->model != A2_IIE) {
+		m->store80 = m->auxRead = m->auxWrite = m->auxZero = m->columns80 = m->dhires = 0;
+	}
+	if (m->soundCycles < 0 || m->soundCycles >= A2_SAMPLE_CYCLES || m->soundSum > m->soundCycles || m->soundSum < -m->soundCycles) {
+		m->soundCycles = m->soundSum = 0;
+	}
+	int32_t const loudest = 8192 * 256;
+	m->soundLevel = m->soundLevel > loudest ? loudest : m->soundLevel < -loudest ? -loudest : m->soundLevel;
+	m->keyLast &= 127;
+	m->keyRepeat = m->keyRepeat < 1 ? 1 : m->keyRepeat > 32 ? 32 : m->keyRepeat;
+	m->phases &= 15;
+	m->sequence &= 0xE1;
+	m->bitTime &= 63;
+	m->random += !m->random;
+	for (int d = 0; d < 2; d++) {
+		if (m->drives[d].quarter >= A2_QUARTER_TRACKS) {
+			m->drives[d].quarter = 0;
+		}
+	}
+	// Dots of the line being drawn that were before the state aren't in it
+	memset(a2->dots, 0, sizeof(a2->dots));
+	a2->lineColor = !m->text;
+	a2->lineDouble = false;
+	mapMemory(a2);
+	return true;
 }

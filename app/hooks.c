@@ -10,8 +10,13 @@
 
 // A Gamate cartridge begins with its header's "COPYRIGHT BIT CORPORATION" (at byte 5), and a
 // CreatiVision one is under 16 KiB or 18 KiB, sizes no Supervision game has (its smallest are 16 KiB):
-// RetroAchievements has no console for either. Any other game here is a Supervision's.
+// RetroAchievements has no console for either. A disk is an Apple II's: a .woz by its header, the rest by
+// their sizes, which no cartridge has. Any other game here is a Supervision's.
 static uint32_t cheevosConsole(const uint8_t* data, size_t size) {
+	if ((size >= 4 && (!memcmp(data, "WOZ1", 4) || !memcmp(data, "WOZ2", 4) || !memcmp(data, "2IMG", 4))) || size == 143360 || size == 232960 ||
+		size == 116480) {
+		return RC_CONSOLE_APPLE_II;
+	}
 	bool const gamate = size >= 30 && !memcmp(data + 5, "COPYRIGHT BIT CORPORATION", 25);
 	bool const creativision = size < 0x4000 || size == 0x4800;
 	return gamate || creativision ? RC_CONSOLE_UNKNOWN : RC_CONSOLE_SUPERVISION;

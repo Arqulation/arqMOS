@@ -29,6 +29,7 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	static struct Apple2 a2;
+	static struct A2Disk disk;
 	static const char* const parts[6] = { "341-0011.d0", "341-0012.d8", "341-0013.e0", "341-0014.e8", "341-0015.f0", "341-0020-00.f8" };
 	bool ok = true;
 	a2.model = getenv("A2RUN_IIE") ? A2_IIE : A2_II_PLUS;
@@ -52,16 +53,17 @@ int main(int argc, char** argv) {
 	if (strcmp(argv[2], "-")) {
 		static uint8_t image[4 << 20];
 		size_t const size = readInto(NULL, argv[2], image, sizeof(image));
-		if (!a2DiskOpen(&a2.disks[0], image, size, argv[2])) {
+		if (!a2DiskOpen(&disk, image, size, argv[2])) {
 			printf("NOT LOADED\n");
 			return 3;
 		}
+		a2Insert(&a2, 0, &disk);
 	}
 	int const frames = argc > 3 ? atoi(argv[3]) : 600;
 	const char* keys = argc > 5 ? argv[5] : "";
 	int nextKey = 600;
 	a2Power(&a2);
-	struct A2Input input = { { 128, 128, 128, 128 }, { false, false, false } };
+	struct A2Input input = { { 128, 128, 128, 128 }, { false, false, false }, { 0 }, false, false, false };
 	uint32_t flips = 0;
 	for (int f = 0; f < frames; f++) {
 		if (*keys && f >= nextKey) {
@@ -71,11 +73,31 @@ int main(int argc, char** argv) {
 			if (*keys == '!') {
 				a2ResetKey(&a2);
 			} else if (*keys != '^') {
-				taken = a2Key(&a2, *keys == '~' ? 13 : (uint8_t) *keys);
+				taken = !(a2.m.key & 0x80);
+				if (taken) {
+					uint8_t const key = a2KeyFor(*keys == '~' ? 13 : (uint8_t) *keys, &input.shift);
+					input.keys[key >> 3] = (uint8_t) (1 << (key & 7));
+				}
 			}
 			keys += taken;
 		}
+		if (getenv("A2RUN_STATES")) {
+			// Every frame from a state of the one before it: the same results, or something isn't in the state
+			static uint8_t state[sizeof(struct A2Machine)], changes[A2_CHANGES_MOST];
+			size_t const used = a2DiskChangesSize(&disk);
+			a2Save(&a2, state);
+			a2DiskChangesSave(&disk, changes, sizeof(changes));
+			struct A2Input other = input;
+			other.keys[12] ^= 0x42;
+			other.button[0] = true;
+			a2RunFrame(&a2, &other);
+			if (!a2DiskChangesLoad(&disk, changes, used) || !a2LoadState(&a2, state, sizeof(state))) {
+				printf("STATE REFUSED at %d\n", f);
+				return 4;
+			}
+		}
 		a2RunFrame(&a2, &input);
+		memset(input.keys, 0, sizeof(input.keys));
 		for (int i = 1; i < a2.soundFrames; i++) {
 			flips += (a2.sound[2 * i] > 0) != (a2.sound[2 * i - 2] > 0);
 		}
@@ -98,13 +120,8 @@ int main(int argc, char** argv) {
 	}
 	printf("pc %04x track %.2f motor %d text %d mixed %d hires %d page2 %d cols80 %d dhires %d sound %u picture %016llx\n", a2.m.cpu.pc,
 		a2.m.drives[0].quarter / 4.0, a2.m.motor, a2.m.text, a2.m.mixed, a2.m.hires, a2.m.page2, a2.m.columns80, a2.m.dhires, flips, (unsigned long long) hash);
-	if (a2DiskChanged(&a2.disks[0])) {
-		// What was written, out and in again over the disk as it was opened
-		static uint8_t first[A2_CHANGES_SIZE], again[A2_CHANGES_SIZE];
-		a2DiskSave(&a2.disks[0], first);
-		bool const loaded = a2DiskLoad(&a2.disks[0], first);
-		a2DiskSave(&a2.disks[0], again);
-		printf("disk written: %u tracks, %s\n", first[4], loaded && !memcmp(first, again, sizeof(first)) ? "same again" : "DIFFERENT");
+	if (a2DiskChanged(&disk)) {
+		printf("disk written: %zu bytes\n", a2DiskChangesSize(&disk));
 	}
 	FILE* out = argc > 4 && *argv[4] ? fopen(argv[4], "wb") : NULL;
 	if (out) {

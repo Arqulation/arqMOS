@@ -1,0 +1,512 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "apple2core.h"
+
+#include "apple2/apple2.h"
+#include "disks.h"
+#include "files.h"
+#include "keys.h"
+#include "options.h"
+#include "osk.h"
+
+#include <file/archive_file.h>
+#include <file/file_path.h>
+#include <lists/string_list.h>
+
+#include <zlib.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+static retro_environment_t environ_cb;
+static struct Apple2 a2;
+static bool loaded;
+static uint16_t colors[16];
+static uint16_t video[A2C_WIDTH * A2C_HEIGHT];
+
+// --- Keys: those of A2Input by their codes, and the rest past them
+enum { KEY_SHIFT = 128, KEY_CONTROL, KEY_CAPS, KEY_RESET, KEY_BUTTON0, KEY_BUTTON1, KEYS };
+
+static const struct KeysName keyNames[] = {
+	{ "Return", A2_KEY_RETURN }, { "Space", ' ' }, { "Esc", A2_KEY_ESC }, { "Tab", A2_KEY_TAB }, { "Delete", A2_KEY_DELETE },
+	{ "Up", A2_KEY_UP }, { "Down", A2_KEY_DOWN }, { "Left", A2_KEY_LEFT }, { "Right", A2_KEY_RIGHT },
+	{ "Shift", KEY_SHIFT }, { "Control", KEY_CONTROL }, { "Caps Lock", KEY_CAPS }, { "Reset", KEY_RESET },
+	{ "A", 'a' }, { "B", 'b' }, { "C", 'c' }, { "D", 'd' }, { "E", 'e' }, { "F", 'f' }, { "G", 'g' }, { "H", 'h' }, { "I", 'i' },
+	{ "J", 'j' }, { "K", 'k' }, { "L", 'l' }, { "M", 'm' }, { "N", 'n' }, { "O", 'o' }, { "P", 'p' }, { "Q", 'q' }, { "R", 'r' },
+	{ "S", 's' }, { "T", 't' }, { "U", 'u' }, { "V", 'v' }, { "W", 'w' }, { "X", 'x' }, { "Y", 'y' }, { "Z", 'z' },
+	{ "0", '0' }, { "1", '1' }, { "2", '2' }, { "3", '3' }, { "4", '4' }, { "5", '5' }, { "6", '6' }, { "7", '7' }, { "8", '8' }, { "9", '9' },
+	{ "-", '-' }, { "=", '=' }, { "[", '[' }, { "]", ']' }, { "\\", '\\' }, { ";", ';' }, { "'", '\'' }, { "`", '`' },
+	{ ",", ',' }, { ".", '.' }, { "/", '/' }, { NULL, 0 },
+};
+
+static const struct KeysHeld heldKeys[] = {
+	{ RETROK_a, 'a', -1 }, { RETROK_b, 'b', -1 }, { RETROK_c, 'c', -1 }, { RETROK_d, 'd', -1 }, { RETROK_e, 'e', -1 },
+	{ RETROK_f, 'f', -1 }, { RETROK_g, 'g', -1 }, { RETROK_h, 'h', -1 }, { RETROK_i, 'i', -1 }, { RETROK_j, 'j', -1 },
+	{ RETROK_k, 'k', -1 }, { RETROK_l, 'l', -1 }, { RETROK_m, 'm', -1 }, { RETROK_n, 'n', -1 }, { RETROK_o, 'o', -1 },
+	{ RETROK_p, 'p', -1 }, { RETROK_q, 'q', -1 }, { RETROK_r, 'r', -1 }, { RETROK_s, 's', -1 }, { RETROK_t, 't', -1 },
+	{ RETROK_u, 'u', -1 }, { RETROK_v, 'v', -1 }, { RETROK_w, 'w', -1 }, { RETROK_x, 'x', -1 }, { RETROK_y, 'y', -1 },
+	{ RETROK_z, 'z', -1 },
+	{ RETROK_0, '0', -1 }, { RETROK_1, '1', -1 }, { RETROK_2, '2', -1 }, { RETROK_3, '3', -1 }, { RETROK_4, '4', -1 },
+	{ RETROK_5, '5', -1 }, { RETROK_6, '6', -1 }, { RETROK_7, '7', -1 }, { RETROK_8, '8', -1 }, { RETROK_9, '9', -1 },
+	{ RETROK_KP0, '0', -1 }, { RETROK_KP1, '1', -1 }, { RETROK_KP2, '2', -1 }, { RETROK_KP3, '3', -1 }, { RETROK_KP4, '4', -1 },
+	{ RETROK_KP5, '5', -1 }, { RETROK_KP6, '6', -1 }, { RETROK_KP7, '7', -1 }, { RETROK_KP8, '8', -1 }, { RETROK_KP9, '9', -1 },
+	{ RETROK_KP_PERIOD, '.', -1 }, { RETROK_KP_MINUS, '-', -1 }, { RETROK_KP_DIVIDE, '/', -1 },
+	{ RETROK_KP_PLUS, '=', KEY_SHIFT }, { RETROK_KP_MULTIPLY, '8', KEY_SHIFT }, { RETROK_KP_ENTER, A2_KEY_RETURN, -1 },
+	{ RETROK_MINUS, '-', -1 }, { RETROK_EQUALS, '=', -1 }, { RETROK_LEFTBRACKET, '[', -1 }, { RETROK_RIGHTBRACKET, ']', -1 },
+	{ RETROK_BACKSLASH, '\\', -1 }, { RETROK_SEMICOLON, ';', -1 }, { RETROK_QUOTE, '\'', -1 }, { RETROK_BACKQUOTE, '`', -1 },
+	{ RETROK_COMMA, ',', -1 }, { RETROK_PERIOD, '.', -1 }, { RETROK_SLASH, '/', -1 }, { RETROK_SPACE, ' ', -1 },
+	{ RETROK_RETURN, A2_KEY_RETURN, -1 }, { RETROK_ESCAPE, A2_KEY_ESC, -1 }, { RETROK_TAB, A2_KEY_TAB, -1 },
+	// (Backspace is the left arrow, which every Apple II rubs out with)
+	{ RETROK_BACKSPACE, A2_KEY_LEFT, -1 }, { RETROK_DELETE, A2_KEY_DELETE, -1 }, { RETROK_LEFT, A2_KEY_LEFT, -1 },
+	{ RETROK_RIGHT, A2_KEY_RIGHT, -1 }, { RETROK_UP, A2_KEY_UP, -1 }, { RETROK_DOWN, A2_KEY_DOWN, -1 },
+	{ RETROK_LSHIFT, KEY_SHIFT, -1 }, { RETROK_RSHIFT, KEY_SHIFT, -1 }, { RETROK_LCTRL, KEY_CONTROL, -1 },
+	{ RETROK_RCTRL, KEY_CONTROL, -1 }, { RETROK_CAPSLOCK, KEY_CAPS, -1 }, { RETROK_F10, KEY_RESET, -1 },
+	{ RETROK_LALT, KEY_BUTTON0, -1 }, { RETROK_RALT, KEY_BUTTON1, -1 }, { RETROK_UNKNOWN, -1, -1 },
+};
+
+// The keyboard on the screen, laid out as the IIe's
+#define K(label, row, x, width, key) { label, row, x, width, 0, key }
+static const struct OskKey keyboardKeys[] = {
+	K("ESC", 0, 0, 3, A2_KEY_ESC), K("1", 0, 3, 2, '1'), K("2", 0, 5, 2, '2'), K("3", 0, 7, 2, '3'), K("4", 0, 9, 2, '4'),
+	K("5", 0, 11, 2, '5'), K("6", 0, 13, 2, '6'), K("7", 0, 15, 2, '7'), K("8", 0, 17, 2, '8'), K("9", 0, 19, 2, '9'),
+	K("0", 0, 21, 2, '0'), K("-", 0, 23, 2, '-'), K("=", 0, 25, 2, '='), K("DEL", 0, 27, 4, A2_KEY_DELETE),
+	K("TAB", 1, 0, 4, A2_KEY_TAB), K("Q", 1, 4, 2, 'q'), K("W", 1, 6, 2, 'w'), K("E", 1, 8, 2, 'e'), K("R", 1, 10, 2, 'r'),
+	K("T", 1, 12, 2, 't'), K("Y", 1, 14, 2, 'y'), K("U", 1, 16, 2, 'u'), K("I", 1, 18, 2, 'i'), K("O", 1, 20, 2, 'o'),
+	K("P", 1, 22, 2, 'p'), K("[", 1, 24, 2, '['), K("]", 1, 26, 2, ']'), K("\\", 1, 28, 3, '\\'),
+	K("CTRL", 2, 0, 5, KEY_CONTROL), K("A", 2, 5, 2, 'a'), K("S", 2, 7, 2, 's'), K("D", 2, 9, 2, 'd'), K("F", 2, 11, 2, 'f'),
+	K("G", 2, 13, 2, 'g'), K("H", 2, 15, 2, 'h'), K("J", 2, 17, 2, 'j'), K("K", 2, 19, 2, 'k'), K("L", 2, 21, 2, 'l'),
+	K(";", 2, 23, 2, ';'), K("'", 2, 25, 2, '\''), K("RET", 2, 27, 4, A2_KEY_RETURN),
+	K("SHIFT", 3, 0, 6, KEY_SHIFT), K("Z", 3, 6, 2, 'z'), K("X", 3, 8, 2, 'x'), K("C", 3, 10, 2, 'c'), K("V", 3, 12, 2, 'v'),
+	K("B", 3, 14, 2, 'b'), K("N", 3, 16, 2, 'n'), K("M", 3, 18, 2, 'm'), K(",", 3, 20, 2, ','), K(".", 3, 22, 2, '.'),
+	K("/", 3, 24, 2, '/'), K("RESET", 3, 26, 5, KEY_RESET),
+	K("CAPS", 4, 0, 4, KEY_CAPS), K("GRV", 4, 4, 3, '`'), K("OPEN", 4, 7, 4, KEY_BUTTON0), K("SPACE", 4, 11, 7, ' '),
+	K("SOLID", 4, 18, 5, KEY_BUTTON1), K("{", 4, 23, 2, A2_KEY_LEFT), K("}", 4, 25, 2, A2_KEY_RIGHT),
+	K("~", 4, 27, 2, A2_KEY_DOWN), K("^", 4, 29, 2, A2_KEY_UP),
+};
+#undef K
+static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
+
+// The pad's buttons with a key of their own
+static const struct {
+	unsigned id;
+	const char* option;
+	int key;  // until the player picks another
+} buttons[] = {
+	{ RETRO_DEVICE_ID_JOYPAD_UP, "arq_mos_a2_key_up", -1 },
+	{ RETRO_DEVICE_ID_JOYPAD_DOWN, "arq_mos_a2_key_down", -1 },
+	{ RETRO_DEVICE_ID_JOYPAD_LEFT, "arq_mos_a2_key_left", -1 },
+	{ RETRO_DEVICE_ID_JOYPAD_RIGHT, "arq_mos_a2_key_right", -1 },
+	{ RETRO_DEVICE_ID_JOYPAD_START, "arq_mos_a2_key_start", A2_KEY_RETURN },
+	{ RETRO_DEVICE_ID_JOYPAD_X, "arq_mos_a2_key_x", ' ' },
+	{ RETRO_DEVICE_ID_JOYPAD_Y, "arq_mos_a2_key_y", A2_KEY_ESC },
+	{ RETRO_DEVICE_ID_JOYPAD_L, "arq_mos_a2_key_l", '1' },
+	{ RETRO_DEVICE_ID_JOYPAD_R, "arq_mos_a2_key_r", '2' },
+	{ RETRO_DEVICE_ID_JOYPAD_L2, "arq_mos_a2_key_l2", -1 },
+	{ RETRO_DEVICE_ID_JOYPAD_L3, "arq_mos_a2_key_l3", -1 },
+	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_mos_a2_key_r3", -1 },
+};
+enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
+static int buttonKeys[BUTTONS];
+static bool oskWanted;
+static bool resetHeld;
+// Since power on controller 1's two buttons haven't been let go: held then they'd start the IIe's self-test, and
+// they may still be down from choosing the game
+static bool buttonsWait;
+
+static bool pressed[KEYS];
+
+static void press(int key) {
+	if (key >= 0 && key < KEYS) {
+		pressed[key] = true;
+	}
+}
+
+static void pressOsk(const struct OskKey* key) {
+	press((int) key->code);
+}
+
+void a2cPrepareOptions(struct retro_core_option_v2_definition* definitions) {
+	keysOptions(definitions, "arq_mos_a2_key_", keyNames);
+}
+
+void a2cDescriptors(void) {
+	static struct retro_input_descriptor d[2 * 6 + 4 + BUTTONS + 3];
+	static char names[BUTTONS][40];
+	static const struct { unsigned id; const char* name; } stick[6] = {
+		{ RETRO_DEVICE_ID_JOYPAD_UP, "Joystick Up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, "Joystick Down" },
+		{ RETRO_DEVICE_ID_JOYPAD_LEFT, "Joystick Left" }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, "Joystick Right" },
+		{ RETRO_DEVICE_ID_JOYPAD_B, "Button 0 / Open Apple" }, { RETRO_DEVICE_ID_JOYPAD_A, "Button 1 / Solid Apple" },
+	};
+	unsigned n = 0;
+	for (int i = 0; i < BUTTONS; i++) {
+		names[i][0] = 0;
+		for (const struct KeysName* k = keyNames; k->name; k++) {
+			if (k->key == buttonKeys[i]) {
+				snprintf(names[i], sizeof(names[i]), i < 4 ? "%s / Key: %s" : "%.0sKey: %s", i < 4 ? stick[i].name : "", k->name);
+			}
+		}
+		if (i >= 4 && names[i][0]) {
+			d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, buttons[i].id, names[i] };
+		}
+	}
+	for (unsigned port = 0; port < 2; port++) {
+		for (unsigned i = 0; i < (port ? 5u : 6u); i++) {
+			const char* const name = port && i == 4 ? "Button 2" : !port && i < 4 && names[i][0] ? names[i] : stick[i].name;
+			d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, stick[i].id, name };
+		}
+		d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X,
+			port ? "Joystick Left / Right (Paddle 2)" : "Joystick Left / Right (Paddle 0)" };
+		d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y,
+			port ? "Joystick Up / Down (Paddle 3)" : "Joystick Up / Down (Paddle 1)" };
+	}
+	if (oskHas()) {
+		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "On-Screen Keyboard" };
+	}
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "Fast-Forward" };
+	d[n] = (struct retro_input_descriptor) { 0 };
+	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, d);
+}
+
+void a2cReadOptions(void) {
+	const char* const picture = optionValue(environ_cb, "arq_mos_a2_picture");
+	uint32_t const light = !picture ? 0 : !strcmp(picture, "white") ? 0xFFFFFF : !strcmp(picture, "green") ? 0x40FF60 :
+		!strcmp(picture, "amber") ? 0xFFB000 : 0;
+	a2.mono = light != 0;
+	for (unsigned i = 0; i < 16; i++) {
+		uint32_t const c = !light ? a2Color(i) : i ? light : 0;
+		colors[i] = (uint16_t) ((c >> 8 & 0xF800) | (c >> 5 & 0x07E0) | (c >> 3 & 0x001F));
+	}
+	oskWanted = !optionIs(environ_cb, "arq_mos_a2_osk", "disabled");
+	static const struct OskPage* const pages[] = { &keyboardPage };
+	oskUse(pages, oskWanted ? 1 : 0);
+	for (int i = 0; i < BUTTONS; i++) {
+		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
+	}
+	a2cDescriptors();
+}
+
+// --- ROMs: MAME's files, known by their contents, loose in the system folder or in MAME's sets there
+static const char* const romSets[] = { "apple2ee.zip", "apple2e.zip", "apple2p.zip", "apple2.zip", "a2diskiing.zip", "diskii13.zip" };
+
+static bool romIs(const uint8_t* data, size_t size, size_t wanted, uint32_t crc) {
+	return data && size == wanted && (uint32_t) crc32(0, data, (uInt) size) == crc;
+}
+
+static bool readRom(const char* name, uint32_t crc, uint8_t* out, size_t size) {
+	size_t length = 0;
+	uint8_t* loose = arqSystemFile(environ_cb, name, &length);
+	bool good = romIs(loose, length, size, crc);
+	if (good) {
+		memcpy(out, loose, size);
+	}
+	free(loose);
+	const char* system = NULL;
+	if (good || !environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system) || !system) {
+		return good;
+	}
+	for (size_t i = 0; i < sizeof(romSets) / sizeof(*romSets) && !good; i++) {
+		char archive[4096], inner[4096 + 512];
+		int const n = snprintf(archive, sizeof(archive), "%s/%s", system, romSets[i]);
+		if (n <= 0 || (size_t) n >= sizeof(archive) || !path_is_valid(archive)) {
+			continue;
+		}
+		struct string_list* const list = file_archive_get_file_list(archive, NULL);
+		for (size_t f = 0; list && f < list->size && !good; f++) {
+			if (strcasecmp(path_basename(list->elems[f].data), name)) {
+				continue;
+			}
+			snprintf(inner, sizeof(inner), "%s#%s", archive, list->elems[f].data);
+			void* data = NULL;
+			int64_t got = 0;
+			if (file_archive_compressed_read(inner, &data, NULL, &got) && got > 0 && romIs(data, (size_t) got, size, crc)) {
+				memcpy(out, data, size);
+				good = true;
+			}
+			free(data);
+		}
+		string_list_free(list);
+	}
+	return good;
+}
+
+static bool readModelRoms(enum A2Model model) {
+	static const struct { const char* name; uint32_t crc; } plus[] = {
+		{ "341-0011.d0", 0x6f05f949 }, { "341-0012.d8", 0x1f08087c }, { "341-0013.e0", 0x2b8d9a89 },
+		{ "341-0014.e8", 0x5719871a }, { "341-0015.f0", 0x9a04eecf }, { "341-0020-00.f8", 0x079589c4 },
+	};
+	memset(&a2.roms, 0, sizeof(a2.roms));
+	bool good = true;
+	if (model == A2_IIE) {
+		good = readRom("342-0304-a.e10", 0x443aa7c4, a2.roms.system, 0x2000) &&
+			readRom("342-0303-a.e8", 0x95e10034, a2.roms.system + 0x2000, 0x2000) &&
+			readRom("342-0265-a.chr", 0x2651014d, a2.roms.chars, 0x1000);
+	} else {
+		for (int i = 0; i < 6 && good; i++) {
+			good = readRom(plus[i].name, plus[i].crc, a2.roms.system + 0x1000 + i * 0x800, 0x800);
+		}
+		good = good && readRom("341-0036.chr", 0x64f415c6, a2.roms.chars, 0x800);
+	}
+	good = good && readRom("341-0027-a.p5", 0xce7144f6, a2.roms.boot, A2_PROM_SIZE) &&
+		readRom("341-0028-a.rom", 0xb72a2c70, a2.roms.logic, A2_PROM_SIZE);
+	if (good && !readRom("341-0009.bin", 0xd34eb2ff, a2.roms.boot13, A2_PROM_SIZE) && a2.disks[0] && a2.disks[0]->sectors13) {
+		struct retro_message message = { "arqMOS: this is a 13-sector disk, which needs diskii13.zip in the system folder", 480 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
+	a2.model = model;
+	return good;
+}
+
+// Powers on the model the option says: Auto is a IIe, but for a disk that says it's only for those before it.
+// Without that one's ROMs, the other.
+static bool powerOn(void) {
+	const char* const wanted = optionValue(environ_cb, "arq_mos_a2_model");
+	uint16_t const machines = a2.disks[0] ? a2.disks[0]->machines : 0;
+	bool const older = (machines & (A2_FOR_II | A2_FOR_II_PLUS)) && !(machines & (A2_FOR_IIE | A2_FOR_IIE_ENHANCED));
+	enum A2Model const model = wanted && !strcmp(wanted, "iiplus") ? A2_II_PLUS : wanted && !strcmp(wanted, "iie") ? A2_IIE :
+		older ? A2_II_PLUS : A2_IIE;
+	if (!readModelRoms(model) && !readModelRoms(model == A2_IIE ? A2_II_PLUS : A2_IIE)) {
+		struct retro_message message = { "arqMOS: the Apple II needs its ROMs in the system folder: apple2ee.zip for the IIe, "
+			"or apple2p.zip and a2diskiing.zip for the II Plus", 600 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	a2Power(&a2);
+	buttonsWait = true;
+	return true;
+}
+
+// --- Disks
+
+static struct ArqDisk* openDisk(const uint8_t* data, size_t size, const char* name) {
+	struct A2Disk* const disk = calloc(1, sizeof(*disk));
+	if (disk && !a2DiskOpen(disk, data, size, name)) {
+		free(disk);
+		return NULL;
+	}
+	return (struct ArqDisk*) disk;
+}
+
+static void closeDisk(struct ArqDisk* disk) {
+	if (disk) {
+		a2DiskClose((struct A2Disk*) disk);
+		free(disk);
+	}
+}
+
+static bool diskChanged(const struct ArqDisk* disk) {
+	return a2DiskChanged((const struct A2Disk*) disk);
+}
+
+static size_t changesSize(const struct ArqDisk* disk) {
+	return a2DiskChangesSize((const struct A2Disk*) disk);
+}
+
+static size_t changesMost(const struct ArqDisk* disk, unsigned cylinders, unsigned heads) {
+	(void) disk, (void) cylinders, (void) heads;
+	return A2_CHANGES_MOST;
+}
+
+static bool changesSave(const struct ArqDisk* disk, uint8_t* out, size_t size) {
+	return a2DiskChangesSave((const struct A2Disk*) disk, out, size);
+}
+
+static bool changesLoad(struct ArqDisk* disk, const uint8_t* in, size_t size) {
+	return a2DiskChangesLoad((struct A2Disk*) disk, in, size);
+}
+
+static const struct DisksKind diskKind = { openDisk, closeDisk, diskChanged, changesSize, changesMost, changesSave, changesLoad };
+
+static void insertDisk(struct ArqDisk* disk, unsigned side) {
+	(void) side;
+	a2Insert(&a2, 0, (struct A2Disk*) disk);
+}
+
+bool a2cIsDisk(const char* path) {
+	if (disksIs(path, A2C_DISKS)) {
+		return true;
+	}
+	if (!path || strchr(path, '#') || !path_is_compressed_file(path)) {
+		return false;
+	}
+	struct string_list* const list = file_archive_get_file_list(path, A2C_DISKS);
+	bool const any = list && list->size;
+	string_list_free(list);
+	return any;
+}
+
+bool a2cLoad(retro_environment_t environment, const struct retro_game_info* game) {
+	environ_cb = environment;
+	a2cUnload();
+	struct DisksGame const how = { .extensions = A2C_DISKS, .cylinders = A2_TRACKS, .heads = 1, .insert = insertDisk, .kind = &diskKind };
+	if (!disksOpen(environ_cb, NULL, game, &how)) {
+		struct retro_message message = { "arqMOS: this isn't a 5.25-inch Apple II disk (3.5-inch ones aren't supported)", 480 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	if (!powerOn()) {
+		disksClose();
+		return false;
+	}
+	loaded = true;
+	resetHeld = false;
+	a2cReadOptions();
+	static struct retro_memory_descriptor descriptors[2];
+	static struct retro_memory_map map = { descriptors, 2 };
+	descriptors[0] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, a2.m.ram[0], 0, 0x00000, 0, 0, 0x10000, NULL };
+	descriptors[1] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, a2.m.ram[1], 0, 0x10000, 0, 0, 0x10000, NULL };
+	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
+	return true;
+}
+
+void a2cUnload(void) {
+	disksClose();
+	if (loaded) {
+		oskUse(NULL, 0);
+	}
+	loaded = false;
+}
+
+bool a2cLoaded(void) {
+	return loaded;
+}
+
+void a2cReset(void) {
+	powerOn();
+}
+
+double a2cFps(void) {
+	return A2_FPS;
+}
+
+double a2cSoundRate(void) {
+	return A2_SOUND_RATE;
+}
+
+// --- A frame
+
+// A paddle's value: the D-pad at its ends, or the stick, whose corners reach them too
+static uint8_t paddle(bool low, bool high, int stick) {
+	if (low != high) {
+		return low ? 0 : 255;
+	}
+	int const past = stick > 4000 ? stick - 4000 : stick < -4000 ? stick + 4000 : 0;
+	int const value = 128 + past * 128 / 20000;
+	return (uint8_t) (value < 0 ? 0 : value > 255 ? 255 : value);
+}
+
+static void readInput(struct A2Input* input, retro_input_state_t state, retro_input_state_t typed) {
+	memset(pressed, 0, sizeof(pressed));
+	keysRead(typed, heldKeys, press);
+	bool pads[2][16];
+	for (unsigned port = 0; port < 2; port++) {
+		for (unsigned id = 0; id < 16; id++) {
+			pads[port][id] = state(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+		}
+	}
+	if (oskHas()) {
+		const bool* const p = pads[0];
+		unsigned held = p[RETRO_DEVICE_ID_JOYPAD_SELECT] ? OSK_TOGGLE | OSK_HOLDING : 0u;
+		if (oskTakesPad()) {
+			held |= (p[RETRO_DEVICE_ID_JOYPAD_UP] ? OSK_UP : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_DOWN] ? OSK_DOWN : 0u) |
+				(p[RETRO_DEVICE_ID_JOYPAD_LEFT] ? OSK_LEFT : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_RIGHT] ? OSK_RIGHT : 0u) |
+				(p[RETRO_DEVICE_ID_JOYPAD_A] || p[RETRO_DEVICE_ID_JOYPAD_B] ? OSK_PRESS : 0u) |
+				(p[RETRO_DEVICE_ID_JOYPAD_Y] ? OSK_LATCH : 0u);
+		}
+		oskUpdate(held);
+		oskForEachDown(pressOsk);
+	}
+	bool const taken = oskTakesPad();
+	if (taken) {
+		memset(pads[0], 0, sizeof(pads[0]));
+	}
+	buttonsWait = buttonsWait && (pads[0][RETRO_DEVICE_ID_JOYPAD_A] || pads[0][RETRO_DEVICE_ID_JOYPAD_B]);
+	for (int i = 0; i < BUTTONS; i++) {
+		if (pads[0][buttons[i].id]) {
+			press(buttonKeys[i]);
+		}
+	}
+	for (unsigned port = 0; port < 2; port++) {
+		const bool* const p = pads[port];
+		int const x = !port && taken ? 0 : state(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
+		int const y = !port && taken ? 0 : state(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
+		input->paddle[2 * port] = paddle(p[RETRO_DEVICE_ID_JOYPAD_LEFT], p[RETRO_DEVICE_ID_JOYPAD_RIGHT], x);
+		input->paddle[2 * port + 1] = paddle(p[RETRO_DEVICE_ID_JOYPAD_UP], p[RETRO_DEVICE_ID_JOYPAD_DOWN], y);
+	}
+	input->button[0] = (pads[0][RETRO_DEVICE_ID_JOYPAD_B] && !buttonsWait) || pressed[KEY_BUTTON0];
+	input->button[1] = (pads[0][RETRO_DEVICE_ID_JOYPAD_A] && !buttonsWait) || pressed[KEY_BUTTON1];
+	input->button[2] = pads[1][RETRO_DEVICE_ID_JOYPAD_B];
+	memset(input->keys, 0, sizeof(input->keys));
+	for (int key = 0; key < 128; key++) {
+		input->keys[key >> 3] |= (uint8_t) (pressed[key] << (key & 7));
+	}
+	input->shift = pressed[KEY_SHIFT];
+	input->control = pressed[KEY_CONTROL];
+	input->caps = pressed[KEY_CAPS];
+}
+
+void a2cRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_input_state_t state, retro_input_state_t typed) {
+	struct A2Input input;
+	readInput(&input, state, typed);
+	// Reset works as the key is let go, as the computer's does
+	if (resetHeld && !pressed[KEY_RESET]) {
+		a2ResetKey(&a2);
+	}
+	resetHeld = pressed[KEY_RESET];
+	a2RunFrame(&a2, &input);
+	disksFrame(a2.m.motor);
+	if (a2.soundFrames) {
+		audio(a2.sound, (size_t) a2.soundFrames);
+	}
+	int av = RETRO_AV_ENABLE_VIDEO;
+	bool dupe = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
+		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe) {
+		show(NULL, A2C_WIDTH, A2C_HEIGHT, A2C_WIDTH * sizeof(uint16_t));
+		return;
+	}
+	for (int y = 0; y < A2_HEIGHT; y++) {
+		const uint8_t* const from = a2.picture + y * A2_WIDTH;
+		uint16_t* const to = video + 2 * y * A2C_WIDTH;
+		for (int x = 0; x < A2_WIDTH; x++) {
+			to[x] = colors[from[x]];
+		}
+		memcpy(to + A2C_WIDTH, to, A2C_WIDTH * sizeof(*to));
+	}
+	oskDraw(video, A2C_WIDTH, A2C_WIDTH, A2C_HEIGHT);
+	show(video, A2C_WIDTH, A2C_HEIGHT, A2C_WIDTH * sizeof(uint16_t));
+}
+
+// --- States: the machine, the on-screen keyboard, whether Reset is held and the buttons wait, and the disks
+
+enum { EXTRA = OSK_STATE_SIZE + 2 };
+
+size_t a2cStateSize(void) {
+	return a2StateSize() + EXTRA + disksStateSize();
+}
+
+bool a2cSave(void* out) {
+	uint8_t* const p = (uint8_t*) out + a2StateSize();
+	a2Save(&a2, out);
+	oskSave(p);
+	p[OSK_STATE_SIZE] = resetHeld;
+	p[OSK_STATE_SIZE + 1] = buttonsWait;
+	return disksSave(p + EXTRA);
+}
+
+bool a2cLoadState(const void* in, size_t size) {
+	const uint8_t* const p = (const uint8_t*) in + a2StateSize();
+	if (size < a2cStateSize() || !disksLoad(p + EXTRA, disksStateSize()) || !a2LoadState(&a2, in, a2StateSize())) {
+		return false;
+	}
+	oskLoad(p, OSK_STATE_SIZE);
+	resetHeld = p[OSK_STATE_SIZE] != 0;
+	buttonsWait = p[OSK_STATE_SIZE + 1] != 0;
+	return true;
+}
+
+uint8_t* a2cRam(void) {
+	return a2.m.ram[0];
+}

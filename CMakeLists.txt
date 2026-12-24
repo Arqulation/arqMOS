@@ -58,11 +58,11 @@ target_link_libraries(a2run arq_mos m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)
-add_library(arq_mos_libretro SHARED libretro/libretro.c)
+add_library(arq_mos_libretro SHARED libretro/libretro.c libretro/apple2core.c)
 if(ANDROID)
 	set_target_properties(arq_mos_libretro PROPERTIES OUTPUT_NAME arq_mos_libretro_android)
 endif()
-target_link_libraries(arq_mos_libretro arq_mos arqulators-libretro arqulators-archive ZLIB::ZLIB m)
+target_link_libraries(arq_mos_libretro arq_mos arqulators-disks arqulators-libretro arqulators-archive ZLIB::ZLIB m)
 set_target_properties(arq_mos_libretro PROPERTIES PREFIX "")
 target_link_options(arq_mos_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
 
@@ -70,8 +70,8 @@ target_link_options(arq_mos_libretro PRIVATE -Wl,--version-script=${ARQULATORS_L
 option(ARQ_MOS_APP "Build arq_mos, the standalone SDL2 app" OFF)
 if(ARQ_MOS_APP)
 	arqulators_app(arq_mos-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
-		LIBS arq_mos arqulators-libretro)
+		SOURCES libretro/libretro.c libretro/apple2core.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		LIBS arq_mos arqulators-disks arqulators-libretro)
 endif()
 
 # Drives the libretro core like a frontend and checks save states replay exactly

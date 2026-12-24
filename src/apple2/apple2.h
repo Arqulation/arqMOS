@@ -35,10 +35,17 @@ struct A2Roms {
 	uint8_t logic[A2_PROM_SIZE];   // its state sequencer's
 };
 
-// What the player holds: the paddles from 0 to 255 and the three buttons
+// The keys that aren't characters, as A2Input has them (the arrows, Return, Esc, Tab and Delete are ASCII's)
+enum { A2_KEY_LEFT = 8, A2_KEY_TAB = 9, A2_KEY_DOWN = 10, A2_KEY_UP = 11, A2_KEY_RETURN = 13, A2_KEY_RIGHT = 21, A2_KEY_ESC = 27, A2_KEY_DELETE = 127 };
+
+// What the player holds: the paddles from 0 to 255, the three buttons, and the keyboard, a bit for each key
+// by the ASCII code it has without Shift (a letter's small one)
 struct A2Input {
 	uint8_t paddle[4];
 	bool button[3];
+	uint8_t keys[16];
+	bool shift, control;
+	bool caps;        // the Caps Lock key, which turns it on and off; it's on at power on
 };
 
 struct A2Drive {
@@ -56,6 +63,11 @@ struct A2Machine {
 	uint8_t text, mixed, page2, hires;
 	uint8_t bus;                   // the byte the video last fetched, which an address nothing answers reads
 	uint8_t key;                   // the last key, bit 7 until it's read
+	uint8_t keysHeld[16];          // those held in the last frame, as A2Input has them
+	uint8_t capsOff, capsHeld;
+	uint8_t keyDown;               // any is held
+	uint8_t keyLast;               // the last pressed, and frames until it repeats
+	uint16_t keyRepeat;
 	// The IIe's switches
 	uint8_t store80, auxRead, auxWrite, auxZero, internal, slot3, internalC8, columns80, altChars, dhires;
 	uint8_t cardRead, cardWrite, cardPrewrite, cardBank1;
@@ -80,10 +92,11 @@ struct Apple2 {
 	const uint8_t* readPage[256];
 	uint8_t* writePage[256];
 	struct A2Roms roms;
-	struct A2Disk disks[2];
+	struct A2Disk* disks[2];                   // what's in the drives, NULL for nothing; the caller's
 	uint8_t dots[A2_WIDTH + 16];               // the line being drawn, a dot a byte
 	bool lineDouble;                           // its dots start half a byte early, as 80 columns' do
 	uint8_t picture[A2_WIDTH * A2_HEIGHT];     // each dot a colour, 0 to 15
+	bool mono;                                 // a monochrome screen: the dots themselves, colours 0 and 15
 	bool lineColor;                            // the line has a colour burst
 	bool frameDone;
 	int16_t sound[2 * 2048];
@@ -95,8 +108,14 @@ void a2Power(struct Apple2* a2);
 // The Reset key
 void a2ResetKey(struct Apple2* a2);
 void a2RunFrame(struct Apple2* a2, const struct A2Input* input);
-// A key's ASCII code goes down; false while the one before hasn't been read
-bool a2Key(struct Apple2* a2, uint8_t ascii);
+// The key for a character, and whether Shift goes with it
+uint8_t a2KeyFor(uint8_t ascii, bool* shift);
+// Puts a disk in a drive, or takes it out (NULL)
+void a2Insert(struct Apple2* a2, unsigned drive, struct A2Disk* disk);
+// A state holds the machine; what's written on the disks is a2DiskChangesSave's. Load the disks' first.
+size_t a2StateSize(void);
+void a2Save(const struct Apple2* a2, void* out);
+bool a2LoadState(struct Apple2* a2, const void* in, size_t size);
 // 0x00rrggbb
 uint32_t a2Color(unsigned index);
 
