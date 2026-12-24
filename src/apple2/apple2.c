@@ -227,6 +227,23 @@ static unsigned diskBit(struct Apple2* a2) {
 	return (m->random & 0xFF) < 77;
 }
 
+// A bit written as it passes the head: 1 where the write line turned over
+static void diskWriteBit(struct Apple2* a2) {
+	struct A2Machine* m = &a2->m;
+	struct A2Drive* drive = &m->drives[m->drive];
+	struct A2Track* track = a2DiskWritten(&a2->disks[m->drive], drive->quarter);
+	if (track) {
+		if (drive->at >= track->count) {
+			drive->at = 0;
+		}
+		uint8_t const mask = (uint8_t) (0x80 >> (drive->at & 7));
+		uint8_t* byte = &track->bits[drive->at >> 3];
+		*byte = (uint8_t) (m->flux ? *byte | mask : *byte & ~mask);
+	}
+	drive->at++;
+	m->flux = 0;
+}
+
 // The controller's sequencer: a 256-byte ROM addressed by its own state, whether a pulse has come,
 // the shift register's top bit and the two mode switches, whose byte is the next state and what the
 // shift register does. (The dump's address lines are in the chip's order, not the drawing's.)
@@ -246,10 +263,16 @@ static inline void diskCycle(struct Apple2* a2) {
 		m->bitTime += 4;
 		if (m->bitTime >= bitTime) {
 			m->bitTime -= bitTime;
-			pulse = disk->memory ? diskBit(a2) : 0;
+			if (m->q7) {
+				diskWriteBit(a2);
+			} else {
+				pulse = disk->memory ? diskBit(a2) : 0;
+			}
 		}
+		uint8_t const line = m->sequence >> 7;
 		uint8_t const code = a2->roms.logic[m->sequence | (pulse ? 0 : 0x10) | m->q7 << 3 | m->q6 << 2 | m->shift >> 7 << 1];
 		m->sequence = (uint8_t) ((code & 0xC0) | (code >> 5 & 1) | (code & 0x10) << 1);
+		m->flux |= line ^ m->sequence >> 7;
 		switch (code & 15) {
 		case 0x8: case 0xC:
 			break;
@@ -260,8 +283,7 @@ static inline void diskCycle(struct Apple2* a2) {
 			m->shift = (uint8_t) (m->shift << 1 | 1);
 			break;
 		case 0xA: case 0xE:
-			// Every disk reads as write-protected until writing is in
-			m->shift = m->shift >> 1 | 0x80;
+			m->shift = (uint8_t) (m->shift >> 1 | (disk->memory && disk->writeProtected ? 0x80 : 0));
 			break;
 		case 0xB: case 0xF:
 			m->shift = m->latch;
@@ -323,6 +345,7 @@ static void diskSwitch(struct Apple2* a2, unsigned which) {
 		break;
 	case 0xE: case 0xF:
 		m->q7 = which & 1;
+		m->flux = 0;
 		break;
 	default:
 		m->phases = (uint8_t) ((m->phases & ~(1u << (which >> 1))) | (which & 1) << (which >> 1));

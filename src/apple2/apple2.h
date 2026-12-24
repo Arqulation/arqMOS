@@ -67,6 +67,7 @@ struct A2Machine {
 	// The disk controller
 	struct A2Drive drives[2];
 	uint8_t phases, drive, motor, q6, q7, shift, sequence, latch;
+	uint8_t flux;                  // the write line has turned over in this bit
 	uint32_t motorOff;             // cycles until the drive stops after it's turned off, 0 when it isn't stopping
 	uint32_t bitTime;              // how far into a bit the head is, in 125 ns units
 	uint32_t random;

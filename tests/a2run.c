@@ -9,7 +9,7 @@
 
 // a2run <folder of ROMs> <disk, or -> [frames] [picture.ppm] [keys]: runs an Apple II headless and
 // prints the text screen, where it stopped and a hash of the picture. keys are typed from frame 600 on, one
-// every 20 frames (~ is Return, ! the Reset key, ^ waits 60). The ROMs are the files of
+// as each is read (~ is Return, ! the Reset key, ^ waits 60). The ROMs are the files of
 // MAME's apple2p, apple2ee and a2diskiing sets. A2RUN_IIE=1 runs the enhanced IIe instead.
 
 static size_t readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
@@ -65,13 +65,15 @@ int main(int argc, char** argv) {
 	uint32_t flips = 0;
 	for (int f = 0; f < frames; f++) {
 		if (*keys && f >= nextKey) {
-			nextKey = f + (*keys == '^' ? 60 : 20);
+			// A key waits until the one before it has been read
+			nextKey = f + (*keys == '^' ? 60 : 6);
+			bool taken = true;
 			if (*keys == '!') {
 				a2ResetKey(&a2);
 			} else if (*keys != '^') {
-				a2Key(&a2, *keys == '~' ? 13 : (uint8_t) *keys);
+				taken = a2Key(&a2, *keys == '~' ? 13 : (uint8_t) *keys);
 			}
-			keys++;
+			keys += taken;
 		}
 		a2RunFrame(&a2, &input);
 		for (int i = 1; i < a2.soundFrames; i++) {
@@ -96,6 +98,14 @@ int main(int argc, char** argv) {
 	}
 	printf("pc %04x track %.2f motor %d text %d mixed %d hires %d page2 %d cols80 %d dhires %d sound %u picture %016llx\n", a2.m.cpu.pc,
 		a2.m.drives[0].quarter / 4.0, a2.m.motor, a2.m.text, a2.m.mixed, a2.m.hires, a2.m.page2, a2.m.columns80, a2.m.dhires, flips, (unsigned long long) hash);
+	if (a2DiskChanged(&a2.disks[0])) {
+		// What was written, out and in again over the disk as it was opened
+		static uint8_t first[A2_CHANGES_SIZE], again[A2_CHANGES_SIZE];
+		a2DiskSave(&a2.disks[0], first);
+		bool const loaded = a2DiskLoad(&a2.disks[0], first);
+		a2DiskSave(&a2.disks[0], again);
+		printf("disk written: %u tracks, %s\n", first[4], loaded && !memcmp(first, again, sizeof(first)) ? "same again" : "DIFFERENT");
+	}
 	FILE* out = argc > 4 && *argv[4] ? fopen(argv[4], "wb") : NULL;
 	if (out) {
 		fprintf(out, "P6\n%d %d\n255\n", A2_WIDTH, A2_HEIGHT * 2);
