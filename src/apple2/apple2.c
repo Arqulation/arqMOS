@@ -1009,7 +1009,9 @@ static uint8_t slotAccess(struct Apple2* a2, uint16_t address, bool write, uint8
 		return blockRom(address & 0xFF);
 	}
 	if (page != 0xC6 || a2->blockCard) {
-		return m->bus;
+		// An empty slot reads what the video last fetched, but a program that looks for a drive's card takes a 0 for
+		// one and jumps there. It's no card to any of them at $FF.
+		return page < 0xC8 ? 0xFF : m->bus;
 	}
 	// People with disks of both kinds had a card of each; here it's the card for the disk that's in
 	return (a2->disks[0] && a2->disks[0]->sectors13 ? a2->roms.boot13 : a2->roms.boot)[address & 0xFF];
