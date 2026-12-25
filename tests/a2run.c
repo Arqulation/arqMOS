@@ -11,7 +11,8 @@
 // prints the text screen, where it stopped and a hash of the picture. keys are typed from frame 600 on, one
 // as each is read (~ is Return, ! the Reset key, ^ waits 60). The ROMs are the files of
 // MAME's apple2p, apple2ee and a2diskiing sets. A2RUN_IIE=1 runs the enhanced IIe instead,
-// and A2RUN_II=1 the first Apple II (apple2's files).
+// and A2RUN_II=1 the first Apple II (apple2's files); A2RUN_NOCARDS=1 takes out the Mockingboard and the
+// mouse, or =voices or =mouse just that one.
 
 static size_t readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
 	char path[4096];
@@ -72,9 +73,13 @@ int main(int argc, char** argv) {
 	int const frames = argc > 3 ? atoi(argv[3]) : 600;
 	const char* keys = argc > 5 ? argv[5] : "";
 	int nextKey = 600;
+	char const* const gone = getenv("A2RUN_NOCARDS");
+	a2.voicesCard = !gone || !strcmp(gone, "mouse");
+	a2.mouseCard = !gone || !strcmp(gone, "voices");
 	a2Power(&a2);
-	struct A2Input input = { { 128, 128, 128, 128 }, { false, false, false }, { 0 }, false, false, false };
-	uint32_t flips = 0;
+	struct A2Input input = { { 128, 128, 128, 128 }, { false, false, false }, { 0 }, false, false, false, 0, 0, false };
+	uint32_t flips = 0, voices = 0, mouse = 0;
+	uint64_t heard = 14695981039346656037ull;
 	for (int f = 0; f < frames; f++) {
 		if (*keys && f >= nextKey) {
 			// A key waits until the one before it has been read
@@ -108,6 +113,13 @@ int main(int argc, char** argv) {
 		}
 		a2RunFrame(&a2, &input);
 		memset(input.keys, 0, sizeof(input.keys));
+		for (int i = 0; i < 2; i++) {
+			voices |= (uint32_t) ((a2.m.voices[i].psg.regs[8] | a2.m.voices[i].psg.regs[9] | a2.m.voices[i].psg.regs[10]) != 0) << i;
+		}
+		mouse |= a2.m.mouseMode;
+		for (int i = 0; i < 2 * a2.soundFrames; i++) {
+			heard = (heard ^ (uint16_t) a2.sound[i]) * 1099511628211ull;
+		}
 		for (int i = 1; i < a2.soundFrames; i++) {
 			flips += (a2.sound[2 * i] > 0) != (a2.sound[2 * i - 2] > 0);
 		}
@@ -128,8 +140,9 @@ int main(int argc, char** argv) {
 			printf("| %s\n", line);
 		}
 	}
-	printf("pc %04x track %.2f motor %d text %d mixed %d hires %d page2 %d cols80 %d dhires %d sound %u picture %016llx\n", a2.m.cpu.pc,
-		a2.m.drives[0].quarter / 4.0, a2.m.motor, a2.m.text, a2.m.mixed, a2.m.hires, a2.m.page2, a2.m.columns80, a2.m.dhires, flips, (unsigned long long) hash);
+	printf("pc %04x track %.2f motor %d text %d mixed %d hires %d page2 %d cols80 %d dhires %d sound %u picture %016llx heard %016llx music %u mouse %u\n", a2.m.cpu.pc,
+		a2.m.drives[0].quarter / 4.0, a2.m.motor, a2.m.text, a2.m.mixed, a2.m.hires, a2.m.page2, a2.m.columns80, a2.m.dhires, flips, (unsigned long long) hash,
+		(unsigned long long) heard, voices, mouse);
 	if (a2DiskChanged(&disk)) {
 		printf("disk written: %zu bytes\n", a2DiskChangesSize(&disk));
 	}

@@ -28,13 +28,13 @@ static uint16_t colors[16];
 static uint16_t video[A2C_WIDTH * A2C_HEIGHT];
 
 // --- Keys: those of A2Input by their codes, and the rest past them
-enum { KEY_SHIFT = 128, KEY_CONTROL, KEY_CAPS, KEY_RESET, KEY_BUTTON0, KEY_BUTTON1, KEYS };
+enum { KEY_SHIFT = 128, KEY_CONTROL, KEY_CAPS, KEY_RESET, KEY_BUTTON0, KEY_BUTTON1, KEY_MOUSE, KEYS };
 
 static const struct KeysName keyNames[] = {
 	{ "Return", A2_KEY_RETURN }, { "Space", ' ' }, { "Esc", A2_KEY_ESC }, { "Tab", A2_KEY_TAB }, { "Delete", A2_KEY_DELETE },
 	{ "Up", A2_KEY_UP }, { "Down", A2_KEY_DOWN }, { "Left", A2_KEY_LEFT }, { "Right", A2_KEY_RIGHT },
 	{ "Shift", KEY_SHIFT }, { "Control", KEY_CONTROL }, { "Caps Lock", KEY_CAPS }, { "Reset", KEY_RESET },
-	{ "A", 'a' }, { "B", 'b' }, { "C", 'c' }, { "D", 'd' }, { "E", 'e' }, { "F", 'f' }, { "G", 'g' }, { "H", 'h' }, { "I", 'i' },
+	{ "Mouse Button", KEY_MOUSE }, { "A", 'a' }, { "B", 'b' }, { "C", 'c' }, { "D", 'd' }, { "E", 'e' }, { "F", 'f' }, { "G", 'g' }, { "H", 'h' }, { "I", 'i' },
 	{ "J", 'j' }, { "K", 'k' }, { "L", 'l' }, { "M", 'm' }, { "N", 'n' }, { "O", 'o' }, { "P", 'p' }, { "Q", 'q' }, { "R", 'r' },
 	{ "S", 's' }, { "T", 't' }, { "U", 'u' }, { "V", 'v' }, { "W", 'w' }, { "X", 'x' }, { "Y", 'y' }, { "Z", 'z' },
 	{ "0", '0' }, { "1", '1' }, { "2", '2' }, { "3", '3' }, { "4", '4' }, { "5", '5' }, { "6", '6' }, { "7", '7' }, { "8", '8' }, { "9", '9' },
@@ -106,7 +106,7 @@ static const struct {
 	{ RETRO_DEVICE_ID_JOYPAD_R, "arq_mos_a2_key_r", '2' },
 	{ RETRO_DEVICE_ID_JOYPAD_L2, "arq_mos_a2_key_l2", -1 },
 	{ RETRO_DEVICE_ID_JOYPAD_L3, "arq_mos_a2_key_l3", -1 },
-	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_mos_a2_key_r3", -1 },
+	{ RETRO_DEVICE_ID_JOYPAD_R3, "arq_mos_a2_key_r3", KEY_MOUSE },
 };
 enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 static int buttonKeys[BUTTONS];
@@ -115,6 +115,8 @@ static bool resetHeld;
 // Since power on controller 1's two buttons haven't been let go: held then they'd start the IIe's self-test, and
 // they may still be down from choosing the game
 static bool buttonsWait;
+// What the right stick has moved the mouse by, short of a whole step
+static int stickMoves[2];
 
 static bool pressed[KEYS];
 
@@ -133,7 +135,7 @@ void a2cPrepareOptions(struct retro_core_option_v2_definition* definitions) {
 }
 
 void a2cDescriptors(void) {
-	static struct retro_input_descriptor d[2 * 6 + 4 + BUTTONS + 3];
+	static struct retro_input_descriptor d[2 * 6 + 4 + BUTTONS + 5];
 	static char names[BUTTONS][40];
 	static const struct { unsigned id; const char* name; } stick[6] = {
 		{ RETRO_DEVICE_ID_JOYPAD_UP, "Joystick Up" }, { RETRO_DEVICE_ID_JOYPAD_DOWN, "Joystick Down" },
@@ -162,6 +164,8 @@ void a2cDescriptors(void) {
 		d[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y,
 			port ? "Joystick Up / Down (Paddle 3)" : "Joystick Up / Down (Paddle 1)" };
 	}
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X, "Mouse Left / Right" };
+	d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y, "Mouse Up / Down" };
 	if (oskHas()) {
 		d[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT, "On-Screen Keyboard" };
 	}
@@ -174,7 +178,8 @@ void a2cReadOptions(void) {
 	const char* const picture = optionValue(environ_cb, "arq_mos_a2_picture");
 	uint32_t const light = !picture ? 0 : !strcmp(picture, "white") ? 0xFFFFFF : !strcmp(picture, "green") ? 0x40FF60 :
 		!strcmp(picture, "amber") ? 0xFFB000 : 0;
-	a2.mono = light != 0;
+	a2.monochrome = light != 0;
+	a2.mono = optionIs(environ_cb, "arq_mos_a2_mockingboard", "mono");
 	for (unsigned i = 0; i < 16; i++) {
 		uint32_t const c = !light ? a2Color(i) : i ? light : 0;
 		colors[i] = (uint16_t) ((c >> 8 & 0xF800) | (c >> 5 & 0x07E0) | (c >> 3 & 0x001F));
@@ -285,7 +290,10 @@ static bool powerOn(void) {
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
+	a2.voicesCard = !optionIs(environ_cb, "arq_mos_a2_mockingboard", "disabled");
+	a2.mouseCard = !optionIs(environ_cb, "arq_mos_a2_mouse", "disabled");
 	a2Power(&a2);
+	stickMoves[0] = stickMoves[1] = 0;
 	buttonsWait = true;
 	return true;
 }
@@ -454,6 +462,19 @@ static void readInput(struct A2Input* input, retro_input_state_t state, retro_in
 	for (int key = 0; key < 128; key++) {
 		input->keys[key >> 3] |= (uint8_t) (pressed[key] << (key & 7));
 	}
+	int moves[2];
+	for (unsigned axis = 0; axis < 2; axis++) {
+		int const stick = taken ? 0 : state(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, axis ? RETRO_DEVICE_ID_ANALOG_Y : RETRO_DEVICE_ID_ANALOG_X);
+		// At the stick's end, 6 steps a frame; slower near its middle
+		int const past = stick > 4000 ? stick - 4000 : stick < -4000 ? stick + 4000 : 0;
+		stickMoves[axis] += past / 16 * (past < 0 ? -past : past) / 32768;
+		int const steps = stickMoves[axis] / 256;
+		stickMoves[axis] -= steps * 256;
+		moves[axis] = steps + state(0, RETRO_DEVICE_MOUSE, 0, axis ? RETRO_DEVICE_ID_MOUSE_Y : RETRO_DEVICE_ID_MOUSE_X);
+	}
+	input->mouseX = moves[0];
+	input->mouseY = moves[1];
+	input->mouseButton = pressed[KEY_MOUSE] || state(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT);
 	input->shift = pressed[KEY_SHIFT];
 	input->control = pressed[KEY_CONTROL];
 	input->caps = pressed[KEY_CAPS];

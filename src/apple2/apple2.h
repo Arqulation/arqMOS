@@ -6,6 +6,8 @@
 
 #include "a2disk.h"
 #include "m6502.h"
+#include "m6522.h"
+#include "ay8910.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -15,7 +17,8 @@
 // 40-column text and bitmap picture made of 14.3 MHz dots, a speaker the CPU flips, two paddles or a
 // joystick, and a Disk II controller with two drives in slot 6. And the enhanced IIe: a 65C02, 128 KiB
 // with the extended 80-column card, 80 columns and double resolution. A 3.5-inch disk goes in a drive on a card in
-// slot 5 instead of the Disk II.
+// slot 5 instead of the Disk II. In slot 4 is a Mockingboard, six voices of music in stereo, and in slot 2 the
+// AppleMouse II's card.
 
 // The first Apple II is the II Plus but for its ROMs: Integer BASIC in place of Applesoft, with the Autostart ROM
 // many had put in it
@@ -49,6 +52,17 @@ struct A2Input {
 	uint8_t keys[16];
 	bool shift, control;
 	bool caps;        // the Caps Lock key, which turns it on and off; it's on at power on
+	int mouseX, mouseY;                // how far the mouse moved, right and down
+	bool mouseButton;
+};
+
+// A half of the Mockingboard: a 6522 whose ports work an AY-3-8910
+struct A2Voices {
+	struct M6522 via;
+	struct Ay8910 psg;
+	uint8_t bus;                       // the lines from port B to the PSG, as last given
+	uint8_t away;                      // the last address was for some other chip: over 15
+	int32_t sum;                       // its levels since the last sample, added up
 };
 
 struct A2Drive {
@@ -75,7 +89,7 @@ struct A2Machine {
 	uint8_t store80, auxRead, auxWrite, auxZero, internal, slot3, internalC8, columns80, altChars, dhires;
 	uint8_t cardRead, cardWrite, cardPrewrite, cardBank1;
 	uint8_t speaker;
-	int32_t soundCycles, soundSum, soundLevel;
+	int32_t soundCycles, soundSum, soundLevel[2];
 	uint32_t paddleTime[4];        // cycles left of each paddle's timer
 	uint32_t paddleValue[4];
 	uint8_t button[3];
@@ -88,6 +102,15 @@ struct A2Machine {
 	uint32_t random;
 	// The 3.5-inch drive's: what its last call returned, and frames since it wrote until it's done
 	uint8_t blockA, blockX, blockY, blockBusy;
+	// The Mockingboard: cycles since its chips were last run, those until one of them may interrupt, and those towards
+	// the PSGs' next step; and the steps since the last sample
+	struct A2Voices voices[2];
+	uint32_t voicesRan, voicesNext, voicesClock, voicesSteps;
+	// The mouse: where it is and may go, across then down; its mode; what it interrupts for now, as ServeMouse has
+	// it; whether it moved and the button was down at the last ReadMouse; and the button now
+	int32_t mouse[2], mouseLow[2], mouseHigh[2];
+	int32_t mouseMoves[2];
+	uint8_t mouseMode, mouseCalls, mouseMoved, mouseWasDown, mouseDown, mouseAnswer, mouseLetter;
 	uint8_t driveMarks[A2_MARKS];              // what the 3.5-inch drive looks for before a sector, which a program can change
 };
 
@@ -99,11 +122,13 @@ struct Apple2 {
 	uint8_t* writePage[256];
 	struct A2Roms roms;
 	bool blockCard;                            // slot 5 has the 3.5-inch drive's card, as there was one of its disks at power on
+	bool voicesCard, mouseCard;                // the cards in slots 4 and 2
+	bool mono;                                 // the Mockingboard's halves on both sides
 	struct A2Disk* disks[2];                   // what's in the drives, NULL for nothing; the caller's
 	uint8_t dots[A2_WIDTH + 16];               // the line being drawn, a dot a byte
 	bool lineDouble;                           // its dots start half a byte early, as 80 columns' do
 	uint8_t picture[A2_WIDTH * A2_HEIGHT];     // each dot a colour, 0 to 15
-	bool mono;                                 // a monochrome screen: the dots themselves, colours 0 and 15
+	bool monochrome;                           // a monochrome screen: the dots themselves, colours 0 and 15
 	bool lineColor;                            // the line has a colour burst
 	bool frameDone;
 	int16_t sound[2 * 2048];

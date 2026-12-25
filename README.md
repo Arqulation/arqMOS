@@ -61,9 +61,10 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
   system folder as MAME's sets: `apple2ee.zip` for the IIe, `apple2p.zip`, `apple2.zip` and
   `a2diskiing.zip` for the II Plus and II, and `diskii13.zip` for any to start 13-sector disks. The 6502 or 65C02, text in 40 and 80
   columns, low, high and double high resolution in a television's colors or a monochrome monitor's
-  (Apple II Screen), the speaker, two joysticks or four paddles, and the Disk II with its own sequencer
-  ROM reading the disk bit by bit, so copy-protected disks work from a `.woz`. A 3.5-inch disk goes in a
-  drive in slot 5. Several disks can be an `.m3u` playlist or together in an archive, or are found beside
+  (Apple II Screen), the speaker, a Mockingboard in slot 4 for music in stereo, an AppleMouse II in slot 2, two
+  joysticks or four paddles, and the Disk II with its own sequencer
+  ROM reading the disk bit by bit, so copy-protected disks work from a `.woz`. A 3.5-inch disk goes in the
+  first of two drives in slot 5. Several disks can be an `.m3u` playlist or together in an archive, or are found beside
   a "(Disk 1)" or "Side A", and are changed with the frontend's disk control. What's written on them is
   kept in the save folder as `<game>.disks`; the images are never changed.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
@@ -82,6 +83,7 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
 | CreatiVision: L3 | The Reset key (F10 on the keyboard) |
 | Apple II: D-pad or left stick, B, A | The joystick, button 0 (Open Apple), button 1 (Solid Apple); controller 2 is the second joystick, its B button 2 |
 | Apple II: Start, X, Y, L, R | Return, Space, Esc, 1 and 2, or the keys chosen in Input: Keys, which has every button but Select and R2 |
+| Apple II: right stick, R3 | The mouse and its button, as a real mouse is |
 | Apple II: Select | The keyboard on the screen: A presses a key, and Y holds one until it's pressed again |
 | Apple II: keyboard | Its own keys; Backspace is the left arrow, Alt is Open and Solid Apple, F10 is Reset |
 | R2 | Fast-forward while held; with two Gamates together, the next screen layout |
@@ -105,11 +107,13 @@ for `arq_nes_`.
 | | LCD Ghosting | Off, 25%, 50%, 75%, 100% |
 | | Apple II Screen | Color, White, Green, Amber |
 | Audio | CreatiVision Sound Chip Clicks (the sound chip as MAME has it: the keyboard scan clicks in quiet stretches, and the sound is quieter) | Off, On |
+| | Mockingboard (Off applies on Restart) | Stereo, Mono, Off |
 | Input | Turbo Button Period | 4 frames, Off, 2 to 120 frames |
 | | Allow Opposing Directions | Off, On |
 | | Left Stick as D-Pad | On, Off |
+| | Apple II Mouse (applies on Restart) | On, Off |
 | | On-Screen Keyboard (Apple II) | On, Off |
-| Input: Keys | A key for each of twelve buttons (Apple II) | None, or any key |
+| Input: Keys | A key for each of twelve buttons (Apple II) | None, or any key, or the mouse's button |
 | Link | Link Mode | Off, Together, Separate |
 | | Gamate Link Timing | Standard, Exact |
 | | Screen Layout | Side by Side, Top and Bottom, Player 1 Only, Player 2 Only |

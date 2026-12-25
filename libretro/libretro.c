@@ -118,6 +118,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_mos_a2_picture", "Apple II Screen", "Screen",
 		"A color television's picture, or a monochrome monitor's, which 80-column text is clearer on.",
 		NULL, "video", { { "color", "Color" }, { "white", "White" }, { "green", "Green" }, { "amber", "Amber" }, { NULL, NULL } }, "color" },
+	{ "arq_mos_a2_mockingboard", "Mockingboard", NULL,
+		"A sound card many Apple II games play music on. Each half has its own side; Mono plays both on both sides. "
+		"Off takes the card out, on Restart.",
+		NULL, "audio", { { "enabled", "Stereo" }, { "mono", "Mono" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_crv_clicks", "CreatiVision Sound Chip Clicks", "Sound Chip Clicks",
 		"On: the sound chip as MAME has it, so the keyboard scan clicks in quiet stretches (a few to dozens of "
 		"times a second) and the sound is quieter. Which a real console does isn't known.",
@@ -130,6 +134,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "Off" },
 	{ "arq_mos_left_stick_dpad", "Left Stick as D-Pad", NULL, "The left stick presses the D-pad too. Off: the game ignores the left stick.",
 		NULL, "input", { { "Off", NULL }, { "On", NULL }, { NULL, NULL } }, "On" },
+	{ "arq_mos_a2_mouse", "Apple II Mouse", "Mouse",
+		"An AppleMouse II, moved by a mouse or the right stick. Off takes its card out. Applies on Restart.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_a2_osk", "On-Screen Keyboard", NULL,
 		"Select opens the Apple II's keyboard over the picture. A presses a key, and Y holds one down until it's pressed "
 		"again.",
@@ -145,7 +152,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_mos_a2_key_r", "R Button Key", "R Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "2" },
 	{ "arq_mos_a2_key_l2", "L2 Button Key", "L2 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_l3", "L3 Button Key", "L3 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
-	{ "arq_mos_a2_key_r3", "R3 Button Key", "R3 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_a2_key_r3", "R3 Button Key", "R3 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "Mouse Button" },
 	{ "arq_mos_gm_link", "Link Mode", "Mode",
 		"The Gamate's link cable, for its two-player games. Together: both Gamates on every device, the second "
 		"on controller 2 or the second player, restarted when this changes; Separate: one Gamate per device over "

@@ -24,6 +24,104 @@ static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value);
 #define M6502_CMOS 1
 #include "m6502.inc"
 
+// The Mockingboard's halves. Port A is the PSG's data lines; port B's lowest bits are its BC1, BDIR and reset.
+static uint8_t voicesIn(const struct A2Voices* v);
+static void voicesOut(struct A2Voices* v, uint8_t lines);
+#define M6522_NAME(x) a2Via##x
+#define M6522_BUS struct A2Voices
+#define M6522_PORT_A_IN(m) voicesIn(m)
+#define M6522_PORT_B_OUT(m, v, at) voicesOut(m, v)
+#include "m6522.inc"
+#define AY8910_NAME(x) a2Psg##x
+#include "ay8910.inc"
+
+enum { PSG_READ = 1, PSG_WRITE = 2, PSG_ADDRESS = 3, PSG_ON = 4 };
+
+static uint8_t voicesIn(const struct A2Voices* v) {
+	struct Ay8910 psg = v->psg;
+	return v->bus == (PSG_ON | PSG_READ) && !v->away ? a2PsgLoad(&psg, psg.address) : 0xFF;
+}
+
+static void voicesOut(struct A2Voices* v, uint8_t lines) {
+	lines &= 7;
+	if (lines == v->bus) {
+		return;
+	}
+	v->bus = lines;
+	uint8_t const data = a2ViaOutA(&v->via);
+	if (!(lines & PSG_ON)) {
+		a2PsgPower(&v->psg);
+	} else if (lines == (PSG_ON | PSG_ADDRESS)) {
+		v->psg.address = data & 15;
+		v->away = data > 15;
+	} else if (lines == (PSG_ON | PSG_WRITE) && !v->away) {
+		a2PsgStore(&v->psg, v->psg.address, data);
+	}
+}
+
+static inline bool voicesHeard(const struct A2Voices* v) {
+	return (v->psg.regs[8] | v->psg.regs[9] | v->psg.regs[10]) != 0;
+}
+
+enum { IRQ_VOICES = 1, IRQ_MOUSE = 4 };
+
+// After an access or a run: whether either half interrupts, and when one next might
+static void voicesTimes(struct A2Machine* m) {
+	unsigned next = 4096;
+	m->cpu.irq &= (uint8_t) ~(IRQ_VOICES | IRQ_VOICES << 1);
+	for (int i = 0; i < 2; i++) {
+		unsigned const event = (unsigned) a2ViaNextEvent(&m->voices[i].via);
+		next = event < next ? event : next;
+		m->cpu.irq |= (uint8_t) (a2ViaIrq(&m->voices[i].via) ? IRQ_VOICES << i : 0);
+	}
+	m->voicesNext = next;
+}
+
+// The cycles gone by, run
+static void voicesRun(struct A2Machine* m) {
+	// The PSG's 16 levels, 3 dB apart
+	static const int16_t levels[16] = { 0, 32, 45, 64, 91, 128, 181, 256, 362, 512, 724, 1024, 1448, 2048, 2896, 4096 };
+	uint32_t const ran = m->voicesRan, steps = (m->voicesClock + ran) >> 3;
+	m->voicesRan = 0;
+	m->voicesClock = (m->voicesClock + ran) & 7;
+	m->voicesSteps += steps;
+	for (int i = 0; i < 2; i++) {
+		struct A2Voices* const v = &m->voices[i];
+		a2ViaRun(v, &v->via, (int) ran);
+		for (uint32_t left = steps; left;) {
+			uint8_t level[3];
+			unsigned took = a2PsgSkip(&v->psg, left, 7);
+			if (took) {
+				a2PsgLevels(&v->psg, level);
+			} else {
+				took = 1;
+				a2PsgStep(&v->psg, level);
+			}
+			v->sum += (int32_t) took * (levels[level[0]] + levels[level[1]] + levels[level[2]]);
+			left -= took;
+		}
+	}
+	voicesTimes(m);
+}
+
+static inline void voicesCycle(struct Apple2* a2) {
+	if (a2->voicesCard && ++a2->m.voicesRan >= a2->m.voicesNext) {
+		voicesRun(&a2->m);
+	}
+}
+
+static uint8_t voicesAccess(struct A2Machine* m, uint16_t address, bool write, uint8_t value) {
+	struct A2Voices* const v = &m->voices[address >> 7 & 1];
+	voicesRun(m);
+	if (write) {
+		a2ViaWrite(v, &v->via, address & 15, value);
+	} else {
+		value = a2ViaRead(v, &v->via, address & 15);
+	}
+	voicesTimes(m);
+	return value;
+}
+
 // Puts the memory switches into effect
 static void mapMemory(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
@@ -137,7 +235,7 @@ static void drawByte(struct Apple2* a2, uint8_t value, bool text) {
 static void finishLine(struct Apple2* a2) {
 	uint8_t* out = a2->picture + a2->m.line * A2_WIDTH;
 	const uint8_t* dots = a2->dots;
-	if (!a2->lineColor || a2->mono) {
+	if (!a2->lineColor || a2->monochrome) {
 		for (int x = 0; x < A2_WIDTH; x++) {
 			out[x] = dots[x] ? 15 : 0;
 		}
@@ -151,6 +249,36 @@ static void finishLine(struct Apple2* a2) {
 		unsigned const next = (x + 1 + phase) & 3;
 		window = (window & ~(1u << next)) | (unsigned) (x + 1 < A2_WIDTH ? dots[x + 1] : 0) << next;
 		out[x] = (uint8_t) window;
+	}
+}
+
+// The mouse card looks at the mouse as the beam reaches the bottom, and interrupts then for what its mode asks
+enum { MOUSE_ON = 1, MOUSE_MOVE = 2, MOUSE_BUTTON = 4, MOUSE_FRAME = 8 };
+
+static void mouseFrame(struct Apple2* a2) {
+	struct A2Machine* m = &a2->m;
+	if (!a2->mouseCard) {
+		return;
+	}
+	unsigned happened = MOUSE_FRAME;
+	if (m->mouseMode & MOUSE_ON) {
+		for (int i = 0; i < 2; i++) {
+			int32_t const was = m->mouse[i];
+			int32_t const to = was + m->mouseMoves[i];
+			m->mouse[i] = to > m->mouseHigh[i] ? m->mouseHigh[i] : to < m->mouseLow[i] ? m->mouseLow[i] : to;
+			if (m->mouse[i] != was) {
+				m->mouseMoved = 1;
+				happened |= MOUSE_MOVE;
+			}
+		}
+		if ((m->mouseDown & 1) != m->mouseDown >> 1) {
+			happened |= MOUSE_BUTTON;
+		}
+	}
+	m->mouseDown = (uint8_t) ((m->mouseDown & 1) * 3);
+	m->mouseCalls |= (uint8_t) (happened & m->mouseMode);
+	if (m->mouseCalls) {
+		m->cpu.irq |= IRQ_MOUSE;
 	}
 }
 
@@ -178,6 +306,7 @@ static inline void videoCycle(struct Apple2* a2) {
 		if (++m->line == A2_HEIGHT) {
 			a2->frameDone = true;
 			m->frames++;
+			mouseFrame(a2);
 		} else if (m->line == A2_LINES) {
 			m->line = 0;
 		}
@@ -188,14 +317,33 @@ static inline void soundCycle(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	m->soundSum += m->speaker ? 1 : -1;
 	if (++m->soundCycles == A2_SAMPLE_CYCLES) {
-		// The speaker rests wherever it's left, so the level settles back to the middle
-		int32_t const in = m->soundSum * (8192 / A2_SAMPLE_CYCLES) * 256;
-		m->soundLevel += (in - m->soundLevel) / 512;
-		if (a2->soundFrames < (int) (sizeof(a2->sound) / sizeof(*a2->sound) / 2)) {
-			int32_t out = (in - m->soundLevel) / 256;
-			a2->sound[2 * a2->soundFrames] = a2->sound[2 * a2->soundFrames + 1] = (int16_t) out;
-			a2->soundFrames++;
+		int32_t const speaker = m->soundSum * (8192 / A2_SAMPLE_CYCLES) * 256;
+		int32_t in[2] = { speaker, speaker };
+		if (a2->voicesCard && (voicesHeard(&m->voices[0]) || voicesHeard(&m->voices[1]) || m->voices[0].sum || m->voices[1].sum)) {
+			voicesRun(m);
+			int32_t side[2] = { 0, 0 };
+			for (int i = 0; i < 2 && m->voicesSteps; i++) {
+				side[i] = (int32_t) ((int64_t) m->voices[i].sum * 256 / m->voicesSteps);
+			}
+			if (a2->mono) {
+				side[0] = side[1] = (side[0] + side[1]) / 256 * 181;
+			}
+			in[0] += side[0];
+			in[1] += side[1];
+			m->voices[0].sum = m->voices[1].sum = 0;
 		}
+		m->voicesSteps = 0;
+		// The speaker rests wherever it's left, and the PSGs' levels are all above 0, so the level settles back to the
+		// middle
+		bool const room = a2->soundFrames < (int) (sizeof(a2->sound) / sizeof(*a2->sound) / 2);
+		for (int i = 0; i < 2; i++) {
+			m->soundLevel[i] += (in[i] - m->soundLevel[i]) / 512;
+			int32_t const out = (in[i] - m->soundLevel[i]) / 256;
+			if (room) {
+				a2->sound[2 * a2->soundFrames + i] = (int16_t) (out > 32767 ? 32767 : out < -32768 ? -32768 : out);
+			}
+		}
+		a2->soundFrames += room;
 		m->soundSum = 0;
 		m->soundCycles = 0;
 	}
@@ -357,6 +505,7 @@ static void diskSwitch(struct Apple2* a2, unsigned which) {
 static inline void a2Cycle(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	videoCycle(a2);
+	voicesCycle(a2);
 	soundCycle(a2);
 	diskCycle(a2);
 	for (int i = 0; i < 4; i++) {
@@ -434,10 +583,17 @@ static uint16_t peek16(const struct Apple2* a2, uint16_t address) {
 
 enum { BLOCK_BAD_CALL = 0x01, BLOCK_BAD_CONTROL = 0x21, BLOCK_IO_ERROR = 0x27, BLOCK_NO_DEVICE = 0x28, BLOCK_PROTECTED = 0x2B, BLOCK_BAD_BLOCK = 0x2D, BLOCK_OFFLINE = 0x2F };
 
-static uint8_t blockMove(struct Apple2* a2, bool write, uint16_t buffer, uint32_t block) {
-	struct A2Disk* const disk = a2->disks[0];
+// The card has two drives, as most people had two of one kind or another: some programs go wrong with ProDOS's list of
+// drives only one long. The disk in one of them, NULL for none
+static struct A2Disk* blockDisk(const struct Apple2* a2, unsigned drive) {
+	struct A2Disk* const disk = a2->disks[drive];
+	return disk && disk->blocks ? disk : NULL;
+}
+
+static uint8_t blockMove(struct Apple2* a2, unsigned drive, bool write, uint16_t buffer, uint32_t block) {
+	struct A2Disk* const disk = blockDisk(a2, drive);
 	uint8_t bytes[A2_BLOCK_SIZE];
-	if (!disk || !disk->blocks) {
+	if (!disk) {
 		return BLOCK_OFFLINE;
 	}
 	if (block >= disk->blockCount) {
@@ -462,31 +618,29 @@ static uint8_t blockMove(struct Apple2* a2, bool write, uint16_t buffer, uint32_
 	return a2DiskWriteBlock(disk, block, bytes) ? 0 : BLOCK_IO_ERROR;
 }
 
-static uint8_t formatBlocks(const struct Apple2* a2) {
-	const struct A2Disk* const disk = a2->disks[0];
-	return !disk || !disk->blocks ? BLOCK_OFFLINE : disk->writeProtected ? BLOCK_PROTECTED : 0;
+static uint8_t formatBlocks(const struct Apple2* a2, unsigned drive) {
+	const struct A2Disk* const disk = blockDisk(a2, drive);
+	return !disk ? BLOCK_OFFLINE : disk->writeProtected ? BLOCK_PROTECTED : 0;
 }
 
 // ProDOS's call, with its command, unit, buffer and block at $42
 static uint8_t prodosCall(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
-	const struct A2Disk* const disk = a2->disks[0];
+	unsigned const drive = peek(a2, 0x43) >> 7;
+	const struct A2Disk* const disk = blockDisk(a2, drive);
 	uint8_t const command = peek(a2, 0x42);
-	if (peek(a2, 0x43) & 0x80) {
-		return BLOCK_NO_DEVICE;
-	}
 	switch (command) {
 	case 0:
-		if (!disk || !disk->blocks) {
+		if (!disk) {
 			return BLOCK_OFFLINE;
 		}
 		m->blockX = (uint8_t) disk->blockCount;
 		m->blockY = (uint8_t) (disk->blockCount >> 8);
 		return disk->writeProtected ? BLOCK_PROTECTED : 0;
 	case 1: case 2:
-		return blockMove(a2, command == 2, peek16(a2, 0x44), peek16(a2, 0x46));
+		return blockMove(a2, drive, command == 2, peek16(a2, 0x44), peek16(a2, 0x46));
 	case 3:
-		return formatBlocks(a2);
+		return formatBlocks(a2, drive);
 	}
 	return BLOCK_BAD_CALL;
 }
@@ -520,7 +674,6 @@ static uint8_t setMarks(struct Apple2* a2, uint16_t list) {
 // A SmartPort call: its number and the address of its parameters come after the JSR
 static uint8_t smartPortCall(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
-	const struct A2Disk* const disk = a2->disks[0] && a2->disks[0]->blocks ? a2->disks[0] : NULL;
 	uint16_t const low = (uint16_t) (0x100 | (uint8_t) (m->cpu.s + 1)), high = (uint16_t) (0x100 | (uint8_t) (m->cpu.s + 2));
 	uint16_t const from = (uint16_t) (peek(a2, low) | peek(a2, high) << 8);
 	uint8_t const command = peek(a2, (uint16_t) (from + 1));
@@ -530,9 +683,11 @@ static uint8_t smartPortCall(struct Apple2* a2) {
 	uint8_t const unit = peek(a2, (uint16_t) (list + 1)), code = peek(a2, (uint16_t) (list + 4));
 	uint16_t const buffer = peek16(a2, (uint16_t) (list + 2));
 	uint32_t const block = peek16(a2, (uint16_t) (list + 4)) | (uint32_t) peek(a2, (uint16_t) (list + 6)) << 16;
-	if (unit > 1 || (!unit && command != 0 && command != 4 && command != 5)) {
+	if (unit > 2 || (!unit && command != 0 && command != 4 && command != 5)) {
 		return BLOCK_NO_DEVICE;
 	}
+	unsigned const drive = unit == 2;
+	const struct A2Disk* const disk = blockDisk(a2, drive);
 	switch (command) {
 	case 0: {
 		uint8_t out[25] = { 0 };
@@ -543,7 +698,7 @@ static uint8_t smartPortCall(struct Apple2* a2) {
 			if (code) {
 				return BLOCK_BAD_CONTROL;
 			}
-			out[0] = 1;  // drives
+			out[0] = 2;  // drives
 			size = 8;
 		} else if (code == 0 || code == 3) {
 			out[0] = status;
@@ -568,15 +723,157 @@ static uint8_t smartPortCall(struct Apple2* a2) {
 		return 0;
 	}
 	case 1: case 2:
-		return blockMove(a2, command == 2, buffer, block);
+		return blockMove(a2, drive, command == 2, buffer, block);
 	case 3:
-		return formatBlocks(a2);
+		return formatBlocks(a2, drive);
 	case 4:
-		return unit && code == 7 ? setMarks(a2, buffer) : unit && code == 8 ? usualMarks(m) : 0;
+		return drive ? 0 : unit && code == 7 ? setMarks(a2, buffer) : unit && code == 8 ? usualMarks(m) : 0;
 	case 5:
-		return usualMarks(m);
+		return drive ? 0 : usualMarks(m);
 	}
 	return BLOCK_BAD_CALL;
+}
+
+// The AppleMouse II's card. Its ROM is made here too: the bytes programs know it by, the table of where its eight
+// routines start, and the routines, each handing its call to mouseCall by a write to the card. PR#2 and IN#2 from BASIC
+// come to mouseBasic the same way.
+enum { MOUSE_SET, MOUSE_SERVE, MOUSE_READ, MOUSE_CLEAR, MOUSE_PLACE, MOUSE_CLAMP, MOUSE_HOME, MOUSE_START };
+enum { MOUSE_LINE = 17 };
+
+static uint8_t mouseRom(unsigned at) {
+	static const uint8_t rom[0x38] = {
+		0xB8, 0x50, 0x1D, 0x00, 0x00,                                // $C200 CLV, BVC $C220
+		0x38, 0x90, 0x18, 0xB8, 0x50, 0x15, 0x01, 0x20,              // $C205 SEC, or $C207 CLC; CLV, BVC $C220; what it is
+		0x31, 0x31, 0x31, 0x31, 0x00,                                // Pascal's four entries, which only say no
+		0x38, 0x40, 0x48, 0x50, 0x58, 0x60, 0x68, 0x70,              // $C212 the eight routines
+		0x34, 0x34, 0x34, 0x34, 0x34, 0x34,                          // and some that do nothing
+		0x8D, 0xA8, 0xC0, 0xAD, 0xA1, 0xC0, 0xD0, 0x04,              // $C220 STA $C0A8, LDA $C0A1, BNE $C22C
+		0xAD, 0xA2, 0xC0, 0x60,                                      // LDA $C0A2, RTS
+		0xA2, MOUSE_LINE, 0xA9, 0x8D, 0x60,                          // $C22C LDX #17, LDA #$8D, RTS: a line typed
+		0xA2, 0x03, 0x60,                                            // $C231 LDX #3, RTS
+		0x18, 0x60,                                                  // $C234 CLC, RTS
+	};
+	if (at < sizeof(rom)) {
+		return rom[at];
+	}
+	if (at < 0x78) {
+		// STA $C0A0 and on, LDA $C0A0, LSR A, RTS: carry for an error
+		const uint8_t call[8] = { 0x8D, (uint8_t) (0xA0 + ((at - 0x38) >> 3)), 0xC0, 0xAD, 0xA0, 0xC0, 0x4A, 0x60 };
+		return call[at & 7];
+	}
+	return at == 0xFB ? 0xD6 : 0;
+}
+
+// Its places in memory: two bytes in each of eight rows, a slot's at the row's start and its number
+enum { MOUSE_X_LOW = 0x478, MOUSE_Y_LOW = 0x4F8, MOUSE_X_HIGH = 0x578, MOUSE_Y_HIGH = 0x5F8, MOUSE_STATUS = 0x778, MOUSE_MODE = 0x7F8, MOUSE_SLOT = 2 };
+
+static int32_t mouseWord(const struct Apple2* a2, uint16_t low, uint16_t high) {
+	return (int16_t) (peek(a2, low) | peek(a2, high) << 8);
+}
+
+static void mouseShow(struct Apple2* a2) {
+	const struct A2Machine* const m = &a2->m;
+	poke(a2, MOUSE_X_LOW + MOUSE_SLOT, (uint8_t) m->mouse[0]);
+	poke(a2, MOUSE_X_HIGH + MOUSE_SLOT, (uint8_t) (m->mouse[0] >> 8));
+	poke(a2, MOUSE_Y_LOW + MOUSE_SLOT, (uint8_t) m->mouse[1]);
+	poke(a2, MOUSE_Y_HIGH + MOUSE_SLOT, (uint8_t) (m->mouse[1] >> 8));
+}
+
+static uint8_t mouseCall(struct Apple2* a2, unsigned which, uint8_t value) {
+	struct A2Machine* m = &a2->m;
+	switch (which) {
+	case MOUSE_START:
+		m->mouse[0] = m->mouse[1] = m->mouseLow[0] = m->mouseLow[1] = 0;
+		m->mouseHigh[0] = m->mouseHigh[1] = 1023;
+		m->mouseCalls = m->mouseMoved = m->mouseWasDown = 0;
+		m->cpu.irq &= (uint8_t) ~IRQ_MOUSE;
+		mouseShow(a2);
+		poke(a2, MOUSE_STATUS + MOUSE_SLOT, 0);
+		value = 0;
+		// Fall through
+	case MOUSE_SET:
+		if (value > 15) {
+			return 1;
+		}
+		m->mouseMode = value;
+		poke(a2, MOUSE_MODE + MOUSE_SLOT, value);
+		return 0;
+	case MOUSE_SERVE: {
+		uint8_t const calls = m->mouseCalls;
+		poke(a2, MOUSE_STATUS + MOUSE_SLOT, (uint8_t) ((peek(a2, MOUSE_STATUS + MOUSE_SLOT) & 0xF1) | calls));
+		m->mouseCalls = 0;
+		m->cpu.irq &= (uint8_t) ~IRQ_MOUSE;
+		return !calls;
+	}
+	case MOUSE_READ: {
+		bool const down = m->mouseDown & 1;
+		mouseShow(a2);
+		poke(a2, MOUSE_STATUS + MOUSE_SLOT, (uint8_t) (down << 7 | m->mouseWasDown << 6 | m->mouseMoved << 5));
+		m->mouseWasDown = down;
+		m->mouseMoved = 0;
+		return 0;
+	}
+	case MOUSE_CLEAR:
+		m->mouse[0] = m->mouse[1] = 0;
+		mouseShow(a2);
+		return 0;
+	case MOUSE_PLACE:
+		m->mouse[0] = mouseWord(a2, MOUSE_X_LOW + MOUSE_SLOT, MOUSE_X_HIGH + MOUSE_SLOT);
+		m->mouse[1] = mouseWord(a2, MOUSE_Y_LOW + MOUSE_SLOT, MOUSE_Y_HIGH + MOUSE_SLOT);
+		return 0;
+	case MOUSE_CLAMP: {
+		// The limits are in the first slot's places, whichever slot it's in
+		unsigned const axis = value & 1;
+		m->mouseLow[axis] = mouseWord(a2, MOUSE_X_LOW, MOUSE_X_HIGH);
+		m->mouseHigh[axis] = mouseWord(a2, MOUSE_Y_LOW, MOUSE_Y_HIGH);
+		return 0;
+	}
+	default:
+		m->mouse[0] = m->mouseLow[0];
+		m->mouse[1] = m->mouseLow[1];
+		return 0;
+	}
+}
+
+// From BASIC: PRINT CHR$(1) and CHR$(0) turn it on and off, and INPUT X, Y, B gets a line made in the input buffer
+static void mouseBasic(struct Apple2* a2, uint8_t value) {
+	struct A2Machine* m = &a2->m;
+	uint16_t const entry = 0xC000 | MOUSE_SLOT << 8;
+	m->mouseLetter = value;
+	// Whether it's for input: the monitor's pointer says, or DOS's or ProDOS's copy when they have taken that over
+	m->mouseAnswer = peek16(a2, 0x38) == entry || (peek(a2, 0x3D0) == 0x4C && (peek16(a2, 0xAA55) == entry || peek16(a2, 0xBE32) == entry));
+	if (!m->mouseAnswer) {
+		if ((value & 0x7F) <= 1) {
+			if (value & 1) {
+				mouseCall(a2, MOUSE_START, 0);
+			}
+			mouseCall(a2, MOUSE_SET, value & 1);
+		}
+		return;
+	}
+	// The character the cursor covered goes back
+	poke(a2, (uint16_t) (peek16(a2, 0x28) + m->cpu.y), value);
+	bool const down = m->mouseDown & 1;
+	int const button = down ? m->mouseWasDown ? 1 : 2 : m->mouseWasDown ? 3 : 4;
+	int32_t const numbers[2] = { m->mouse[0], m->mouse[1] };
+	uint8_t line[MOUSE_LINE];
+	unsigned n = 0;
+	for (int i = 0; i < 2; i++) {
+		uint32_t left = (uint32_t) (numbers[i] < 0 ? -numbers[i] : numbers[i]);
+		line[n++] = numbers[i] < 0 ? '-' : '+';
+		for (uint32_t place = 10000; place; place /= 10) {
+			line[n++] = (uint8_t) ('0' + left / place % 10);
+		}
+		line[n++] = ',';
+	}
+	line[n++] = m->key & 0x80 ? '-' : '+';
+	line[n++] = '0';
+	line[n++] = (uint8_t) ('0' + button);
+	for (unsigned i = 0; i < MOUSE_LINE; i++) {
+		poke(a2, (uint16_t) (0x200 + i), line[i] | 0x80);
+	}
+	m->mouseWasDown = down;
+	m->mouseMoved = 0;
 }
 
 // $C080 to $C08F: which bank the language card has at $D000, and whether it's read or written. It
@@ -653,6 +950,18 @@ static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value
 		cardSwitch(m, low & 15, write);
 		mapMemory(a2);
 		break;
+	case 0xA:
+		// Only the mouse card's own ROM calls it: a program looking for a modem there writes here too
+		if (a2->mouseCard && write && m->cpu.pc >> 8 == 0xC2) {
+			if ((low & 15) < 8) {
+				m->mouseAnswer = mouseCall(a2, low & 7, value);
+			} else {
+				mouseBasic(a2, value);
+			}
+		} else if (a2->mouseCard && !write && (low & 15) < 3) {
+			return low & 2 ? m->mouseLetter : m->mouseAnswer;
+		}
+		break;
 	case 0xE:
 		diskSwitch(a2, low & 15);
 		if (write) {
@@ -673,8 +982,8 @@ static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value
 	return m->bus;
 }
 
-// $C100 to $CFFF: the cards' ROMs, or the IIe's own
-static uint8_t slotRead(struct Apple2* a2, uint16_t address) {
+// $C100 to $CFFF: the cards' ROMs, or the IIe's own, and the Mockingboard's chips
+static uint8_t slotAccess(struct Apple2* a2, uint16_t address, bool write, uint8_t value) {
 	struct A2Machine* m = &a2->m;
 	unsigned const page = address >> 8;
 	if (a2->model == A2_IIE) {
@@ -689,6 +998,12 @@ static uint8_t slotRead(struct Apple2* a2, uint16_t address) {
 		if (own) {
 			return a2->roms.system[address - 0xC000];
 		}
+	}
+	if (page == 0xC4 && a2->voicesCard) {
+		return voicesAccess(m, address, write, value);
+	}
+	if (page == 0xC2 && a2->mouseCard) {
+		return mouseRom(address & 0xFF);
 	}
 	if (page == 0xC5 && a2->blockCard) {
 		return blockRom(address & 0xFF);
@@ -706,7 +1021,7 @@ static uint8_t a2Read(struct Apple2* a2, uint16_t address) {
 	if (page) {
 		return page[address & 0xFF];
 	}
-	return address < 0xC100 ? io(a2, address, false, 0) : slotRead(a2, address);
+	return address < 0xC100 ? io(a2, address, false, 0) : slotAccess(a2, address, false, 0);
 }
 
 static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value) {
@@ -717,7 +1032,7 @@ static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value) {
 	} else if (address >= 0xC000 && address < 0xC100) {
 		io(a2, address, true, value);
 	} else if (address >= 0xC100 && address < 0xD000) {
-		slotRead(a2, address);
+		slotAccess(a2, address, true, value);
 	}
 }
 
@@ -733,6 +1048,13 @@ static void resetCpu(struct Apple2* a2) {
 void a2ResetKey(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	m->phases = m->drive = m->q6 = m->q7 = 0;
+	for (int i = 0; i < 2; i++) {
+		a2ViaReset(&m->voices[i], &m->voices[i].via);
+		a2PsgPower(&m->voices[i].psg);
+	}
+	m->mouseMode = m->mouseCalls = 0;
+	m->cpu.irq = 0;
+	voicesTimes(m);
 	if (m->motor && !m->motorOff) {
 		m->motorOff = (uint32_t) A2_CPU_CLOCK;
 	}
@@ -756,6 +1078,12 @@ void a2Power(struct Apple2* a2) {
 	m->text = 1;
 	m->random = 0x2A6D365B;
 	usualMarks(m);
+	for (int i = 0; i < 2; i++) {
+		a2ViaPower(&m->voices[i].via);
+		a2PsgPower(&m->voices[i].psg);
+		m->voices[i].bus = 7;
+		m->mouseHigh[i] = 1023;
+	}
 	if (a2->disks[0]) {
 		a2->blockCard = a2->disks[0]->blocks != NULL;
 	}
@@ -839,6 +1167,11 @@ void a2RunFrame(struct Apple2* a2, const struct A2Input* input) {
 	for (int i = 0; i < 3; i++) {
 		m->button[i] = input->button[i];
 	}
+	int const moves[2] = { input->mouseX, input->mouseY };
+	for (int i = 0; i < 2; i++) {
+		m->mouseMoves[i] = moves[i] > 1000 ? 1000 : moves[i] < -1000 ? -1000 : moves[i];
+	}
+	m->mouseDown = (uint8_t) ((m->mouseDown & 2) | input->mouseButton);
 	readKeyboard(a2, input);
 	m->blockBusy -= m->blockBusy != 0;
 	a2->soundFrames = 0;
@@ -902,8 +1235,31 @@ bool a2LoadState(struct Apple2* a2, const void* in, size_t size) {
 	if (m->soundCycles < 0 || m->soundCycles >= A2_SAMPLE_CYCLES || m->soundSum > m->soundCycles || m->soundSum < -m->soundCycles) {
 		m->soundCycles = m->soundSum = 0;
 	}
-	int32_t const loudest = 8192 * 256;
-	m->soundLevel = m->soundLevel > loudest ? loudest : m->soundLevel < -loudest ? -loudest : m->soundLevel;
+	int32_t const loudest = (8192 + 6 * 4096) * 256;
+	m->cpu.irq = 0;
+	m->voicesClock &= 7;
+	m->voicesRan = m->voicesRan > 4096 ? 0 : m->voicesRan;
+	m->voicesSteps = m->voicesSteps > 4096 ? 0 : m->voicesSteps;
+	for (int i = 0; i < 2; i++) {
+		m->soundLevel[i] = m->soundLevel[i] > loudest ? loudest : m->soundLevel[i] < -loudest ? -loudest : m->soundLevel[i];
+		struct A2Voices* const v = &m->voices[i];
+		a2ViaLoaded(&v->via);
+		a2PsgLoaded(&v->psg);
+		v->bus &= 7;
+		v->away = v->away != 0;
+		if (v->sum < 0 || v->sum > (int32_t) m->voicesSteps * 3 * 4096) {
+			v->sum = 0;
+		}
+		int32_t* const places[] = { &m->mouse[i], &m->mouseLow[i], &m->mouseHigh[i], &m->mouseMoves[i] };
+		for (int n = 0; n < 4; n++) {
+			*places[n] = *places[n] > 32767 ? 32767 : *places[n] < -32768 ? -32768 : *places[n];
+		}
+	}
+	voicesTimes(m);
+	m->mouseMode &= 15;
+	m->mouseCalls &= 14;
+	m->mouseDown &= 3;
+	m->cpu.irq |= m->mouseCalls ? IRQ_MOUSE : 0;
 	m->keyLast &= 127;
 	m->keyRepeat = m->keyRepeat < 1 ? 1 : m->keyRepeat > 32 ? 32 : m->keyRepeat;
 	m->phases &= 15;
