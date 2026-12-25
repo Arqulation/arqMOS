@@ -16,6 +16,7 @@ set(CORE_SOURCES
 	src/gamate/ay8910.c
 	src/creativision/creativision.c
 	src/apple2/apple2.c
+	src/apple2/apple2gs.c
 	src/apple2/a2disk.c
 )
 
@@ -41,7 +42,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_mos STATIC ${CORE_SOURCES})
 target_include_directories(arq_mos PUBLIC src)
-target_link_libraries(arq_mos PUBLIC arqulators-common arqulators-m6502 arqulators-m6522 arqulators-ay8910 arqulators-sn76489 arqulators-tms9918 ZLIB::ZLIB m)
+target_link_libraries(arq_mos PUBLIC arqulators-common arqulators-m6502 arqulators-w65816 arqulators-m6522 arqulators-ay8910 arqulators-sn76489 arqulators-tms9918 ZLIB::ZLIB m)
 target_compile_options(arq_mos PRIVATE -O3 -falign-functions=64)
 # The machines' parts call each other every cycle: let the compiler inline across their files
 include(CheckIPOSupported)
@@ -55,6 +56,8 @@ add_executable(mosrun tests/mosrun.c)
 target_link_libraries(mosrun arq_mos m)
 add_executable(a2run tests/a2run.c)
 target_link_libraries(a2run arq_mos m)
+add_executable(gsrun tests/gsrun.c)
+target_link_libraries(gsrun arq_mos m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)
