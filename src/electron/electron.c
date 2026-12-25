@@ -72,8 +72,8 @@ static void draw(struct Electron* m) {
 			a -= now->size;
 		}
 		// (A byte of a mode with 40 to a line takes two cycles)
-		unsigned data = m->ram[a] << (wide && (i & 1) ? 4 : 0);
 		unsigned const mask = now->bits == 1 ? 8 : now->bits == 2 ? 10 : 15, dots = now->bits << wide;
+		unsigned data = m->ram[a] << (wide && (i & 1) ? 8 / dots : 0);
 		for (unsigned x = 0; x < 8; x += dots) {
 			unsigned const c = (data >> 4 & 8) | (data >> 3 & 4) | (data >> 2 & 2) | (data >> 1 & 1);
 			memset(out, m->colours[c & mask], dots);
