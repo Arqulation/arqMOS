@@ -1,8 +1,8 @@
 # arqMOS
 
 A libretro core, with its own standalone app, for consoles and computers built on MOS Technology's 6502
-family: the Watara Supervision, the Bit Corporation Gamate, the VTech CreatiVision and the Apple II. For
-ARM and x86 handhelds.
+family: the Watara Supervision, the Bit Corporation Gamate, the VTech CreatiVision, the Apple II and the
+Apple IIGS. For ARM and x86 handhelds.
 
 arqMOS began as a copy of arqNES, which ran the Supervision and the Gamate beside the NES. Their code
 moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and sample for sample.
@@ -67,6 +67,14 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
   first of two drives in slot 5. Several disks can be an `.m3u` playlist or together in an archive, or are found beside
   a "(Disk 1)" or "Side A", and are changed with the frontend's disk control. What's written on them is
   kept in the save folder as `<game>.disks`; the images are never changed.
+- Apple IIGS 3.5-inch disks (`.woz`, `.po` or `.2mg`), for a game in a folder named `apple2gs`, a `.woz` that says
+  it's only for the IIGS, or with Apple II Model set to it. Its ROMs are MAME's sets in the system folder:
+  `apple2gs.zip` (ROM 03) and `apple2ee.zip` for the characters, and `apple2gsr1.zip` for ROM 01, which some of the
+  oldest games need. The 65C816 at 2.8 MHz with 2 MB, Super Hi-Res and the Apple II's own screens, the Ensoniq
+  sound chip in stereo and the speaker, the mouse, keyboard and joysticks, and the clock. The disk drives are read
+  bit by bit, so copy-protected disks work from a `.woz`. The second disk of a playlist, archive or set starts in
+  drive 2: a game with no system of its own can be second after a system disk. The frontend's disk control changes
+  drive 1, and choosing the disk that's in drive 2 swaps them. The Control Panel's settings are the game's save file.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined
@@ -101,7 +109,7 @@ for `arq_nes_`.
 
 | Category | Option | Values (default first) |
 | --- | --- | --- |
-| System | Apple II Model (applies on Restart; Auto is the IIe, or a II Plus or II for a disk that says it's only for those) | Auto, Apple IIe, Apple II Plus, Apple II |
+| System | Apple II Model (applies on Restart; Auto is the IIe, or a II Plus or II for a disk that says it's only for those, or the IIGS for a game in a folder named `apple2gs`; to or from the IIGS when the game is next loaded) | Auto, Apple IIe, Apple II Plus, Apple II, Apple IIGS (ROM 03), Apple IIGS (ROM 01) |
 | | CreatiVision Region (restarts the console) | Europe and Australia (50 Hz), Japan (60 Hz) |
 | Video | LCD Palette | Grey, Game Boy, Game Boy Pocket, Game Boy Light, Amber, Gamate |
 | | LCD Ghosting | Off, 25%, 50%, 75%, 100% |

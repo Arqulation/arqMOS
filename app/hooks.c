@@ -14,7 +14,7 @@
 // their sizes, which no cartridge has. Any other game here is a Supervision's.
 static uint32_t cheevosConsole(const uint8_t* data, size_t size) {
 	if ((size >= 4 && (!memcmp(data, "WOZ1", 4) || !memcmp(data, "WOZ2", 4) || !memcmp(data, "2IMG", 4))) || size == 143360 || size == 232960 ||
-		size == 116480) {
+		size == 116480 || size == 819200) {
 		return RC_CONSOLE_APPLE_II;
 	}
 	bool const gamate = size >= 30 && !memcmp(data + 5, "COPYRIGHT BIT CORPORATION", 25);
