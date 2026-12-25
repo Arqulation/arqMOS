@@ -267,7 +267,8 @@ static int16_t inputState(unsigned port, unsigned device, unsigned index, unsign
 	if (getenv("CORETEST_STICK") && device == RETRO_DEVICE_JOYPAD && port == 0 && id == RETRO_DEVICE_ID_JOYPAD_R) {
 		return frame % 30 < 3;
 	}
-	// CORETEST_TYPE="text": typed from frame 300, a key every 10 frames; | is Return
+	// CORETEST_TYPE="text": typed from frame 300, a key every 10 frames, with shift for a
+	// character that needs it; | is Return
 	if (device == RETRO_DEVICE_KEYBOARD && getenv("CORETEST_TYPE")) {
 		const char* text = getenv("CORETEST_TYPE");
 		unsigned i = (frame - 300) / 10;
@@ -275,7 +276,12 @@ static int16_t inputState(unsigned port, unsigned device, unsigned index, unsign
 			return 0;
 		}
 		char c = (char) tolower((unsigned char) text[i]);
-		return id == (c == '|' ? RETROK_RETURN : (unsigned) c);
+		static const char shifted[] = "!@#$%^&*()_+{}:\"<>?", plain[] = "1234567890-=[];',./";
+		const char* const with = strchr(shifted, c);
+		if (with && id == RETROK_LSHIFT) {
+			return 1;
+		}
+		return id == (c == '|' ? RETROK_RETURN : (unsigned) (with ? plain[with - shifted] : c));
 	}
 	if (device != RETRO_DEVICE_JOYPAD) {
 		return 0;
