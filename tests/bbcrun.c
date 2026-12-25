@@ -10,6 +10,7 @@
 // bbcrun <folder of ROMs> <frames> [picture.ppm] [keys]: runs a BBC Micro headless, and prints Mode 7's screen, where it
 // stopped and a hash of every frame and its sound. keys are typed from frame 100 on, one each eight frames (~ is Return,
 // ^ waits). The ROMs are os12.rom, basic2.rom and saa5050. BBCRUN_ROM=file puts one more in slot 14.
+// BBCRUN_DISK=file puts a disk in drive 0, with dnfs120.rom in slot 0; BBCRUN_BOOT=1 holds Shift to start it.
 
 static bool readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
 	char path[4096];
@@ -66,6 +67,16 @@ int main(int argc, char** argv) {
 	if (getenv("BBCRUN_ROM")) {
 		readInto(NULL, getenv("BBCRUN_ROM"), m.roms.banks[14], BBC_BANK);
 	}
+	if (getenv("BBCRUN_DISK")) {
+		static uint8_t image[1 << 20];
+		FILE* f = fopen(getenv("BBCRUN_DISK"), "rb");
+		size_t const size = f ? fread(image, 1, sizeof(image), f) : 0;
+		m.drives.disk[0] = arqDiskOpen(image, size);
+		if (!m.drives.disk[0] || !readInto(argv[1], getenv("BBCRUN_DFS") ? getenv("BBCRUN_DFS") : "dnfs120.rom", m.roms.banks[0], BBC_BANK)) {
+			fprintf(stderr, "no disk or no DFS\n");
+			return 2;
+		}
+	}
 	for (int i = 0; i < 4; i++) {
 		m.sticks[i] = 0x8000;
 	}
@@ -77,6 +88,9 @@ int main(int argc, char** argv) {
 	for (int f = 0; f < frames; f++) {
 		unsigned const n = f >= 100 ? (unsigned) (f - 100) / 8 : ~0u;
 		press(&m, n < typed && (f - 100) % 8 < 4 ? keys[n] : 0);
+		if (getenv("BBCRUN_BOOT") && f < 60) {
+			m.keys[0] |= 1;
+		}
 		bbcRunFrame(&m);
 		samples += m.samples;
 		for (size_t i = 0; i < sizeof(m.picture); i += 7) {
@@ -112,6 +126,10 @@ int main(int argc, char** argv) {
 			}
 			fclose(f);
 		}
+	}
+	if (getenv("BBCRUN_DISK")) {
+		printf("8271: command %02x (%02x %02x %02x) step %u result %02x, output %02x, tracks %u %u\n", m.fdc.command, m.fdc.params[0], m.fdc.params[1],
+			m.fdc.params[2], m.fdc.step, m.fdc.result, m.fdc.output, m.fdc.cylinder[0], m.fdc.cylinder[1]);
 	}
 	printf("pc %04X, %llu cycles, %.3f fps, %llu samples, hash %016llx\n", m.cpu.pc, (unsigned long long) m.cycles,
 		frames * (double) BBC_CLOCK / m.cycles, (unsigned long long) samples, (unsigned long long) hash);

@@ -12,6 +12,7 @@ static void bbcWrite(struct Bbc* m, uint16_t a, uint8_t v);
 #define M6502_BUS struct Bbc
 #define M6502_RD(m, a) bbcRead(m, a)
 #define M6502_WR(m, a, v) bbcWrite(m, a, v)
+#define M6502_NMI_HELD 1
 #include "m6502.inc"
 
 #define SN76489_NAME(x) bbcPsg##x
@@ -335,6 +336,15 @@ static void soundSync(struct Bbc* m) {
 	}
 }
 
+// The disk controller's interrupt is the processor's NMI, taken as it rises
+static void diskLine(struct Bbc* m) {
+	bool const irq = i8271Irq(&m->fdc);
+	if (irq && !m->fdcNmi) {
+		m->cpu.nmi = true;
+	}
+	m->fdcNmi = irq;
+}
+
 static inline void tick(struct Bbc* m) {
 	m->cycles++;
 	bool const slow = !(m->cycles & 1);
@@ -358,6 +368,10 @@ static inline void tick(struct Bbc* m) {
 			viaSync(m);
 			viaPlan(m);
 		}
+	}
+	if (!(m->cycles & 7)) {
+		i8271Run(&m->fdc, &m->drives, 8 * (1000000000 / BBC_CLOCK));
+		diskLine(m);
 	}
 	if (m->adcWait && !--m->adcWait) {
 		m->adcValue = m->sticks[m->adcControl & 3] & 0xFFF0;
@@ -398,6 +412,11 @@ static uint8_t ioRead(struct Bbc* m, uint16_t a) {
 		return bbcSystemRead(m, &m->system, a & 15);
 	case 0x6: case 0x7:
 		return bbcUserRead(m, &m->user, a & 15);
+	case 0x8: case 0x9: {
+		uint8_t const v = a & 4 ? i8271ReadData(&m->fdc) : i8271Read(&m->fdc, a & 3);
+		diskLine(m);
+		return v;
+	}
 	case 0xC: case 0xD:
 		switch (a & 3) {
 		case 0:
@@ -409,9 +428,8 @@ static uint8_t ioRead(struct Bbc* m, uint16_t a) {
 			return m->adcValue & 0xFF;
 		}
 		return 0xFF;
-	case 0xE: case 0xF:
-		return 0xFF;
 	}
+	// (Bit 0 low also says that there's no second processor)
 	return 0xFE;
 }
 
@@ -440,6 +458,14 @@ static void ioWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 		break;
 	case 0x6: case 0x7:
 		bbcUserWrite(m, &m->user, a & 15, v);
+		break;
+	case 0x8: case 0x9:
+		if (a & 4) {
+			i8271WriteData(&m->fdc, v);
+		} else {
+			i8271Write(&m->fdc, &m->drives, a & 3, v);
+		}
+		diskLine(m);
 		break;
 	case 0xC: case 0xD:
 		if (!(a & 3)) {
@@ -491,6 +517,7 @@ void bbcPower(struct Bbc* m) {
 	bbcSystemPower(&m->system);
 	bbcUserPower(&m->user);
 	bbcPsgPower(&m->psg);
+	i8271Reset(&m->fdc);
 	m->latch = 0xFF;
 	m->viaSpan = m->viaDue = 1;
 	m->keyLevel = m->system.ca2;
@@ -500,6 +527,7 @@ void bbcPower(struct Bbc* m) {
 void bbcBreak(struct Bbc* m) {
 	// Only turning the power on resets the system VIA: the OS tells the two apart by its interrupt enables
 	viaSync(m);
+	i8271Reset(&m->fdc);
 	bbcUserReset(m, &m->user);
 	viaPlan(m);
 	bbcCpuReset(m, &m->cpu);

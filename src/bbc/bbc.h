@@ -5,6 +5,7 @@
 #define ARQ_MOS_BBC_H
 
 #define MC6845_INTERLACE 1
+#include "i8271.h"
 #include "m6502.h"
 #include "m6522.h"
 #include "mc6845.h"
@@ -16,7 +17,7 @@
 
 // The BBC Micro Model B: a 6502 at 2 MHz that waits for the 1 MHz side's chips, 32 KiB of RAM, sixteen 16 KiB
 // sideways ROM slots, a 6845 and Acorn's video ULA (or the SAA5050 teletext chip in Mode 7) for the picture, two
-// 6522s, an SN76489 for the sound and a uPD7002 for the joysticks.
+// 6522s, an SN76489 for the sound, a uPD7002 for the joysticks and Acorn's disk upgrade, an Intel 8271.
 
 enum { BBC_BANK = 0x4000, BBC_FONT_SIZE = 960 };
 // The picture, in the ULA's 16 MHz dots and half lines. Each dot is a colour, 0 to 7: red 1, green 2, blue 4
@@ -54,6 +55,8 @@ struct Bbc {
 		uint8_t colour, back, graphics, separated, flash, doubled, hold, held, heldSeparated;
 		uint8_t line, lower, anyDoubled, frames;
 	} text;
+	struct I8271 fdc;
+	uint8_t fdcNmi;                 // its interrupt as the processor last had it
 	// The uPD7002: the channel, the result, and the 2 MHz cycles until it's ready
 	uint8_t adcControl;
 	uint16_t adcValue;
@@ -64,6 +67,7 @@ struct Bbc {
 	uint8_t keys[16];               // a column each, bit n for row n, 1 while down
 	uint16_t sticks[4];             // 0 to 0xFFFF; left and up are high
 	uint8_t fire;                   // bits 0 and 1
+	struct I8271Drives drives;
 	uint8_t keyHeld;                // some key that the scan finds is down
 	bool frameDone;
 	unsigned samples;
