@@ -64,6 +64,8 @@ int main(int argc, char** argv) {
 	uint32_t flips = 0;
 	uint8_t* const states = getenv("GSRUN_STATES") ? malloc(gsStateSize()) : NULL;
 	uint64_t all = 14695981039346656037ull;
+	int peak = 0;
+	uint64_t loudest = 0;
 	for (int f = 0; f < frames; f++) {
 		if (*keys && f >= next) {
 			next = f + (*keys == '^' ? 60 : 8);
@@ -92,6 +94,13 @@ int main(int argc, char** argv) {
 			all = (all ^ (uint16_t) gs.sound[i]) * 1099511628211ull;
 		}
 		memset(input.keys, 0, sizeof(input.keys));
+		uint64_t power = 0;
+		for (int i = 0; i < 2 * gs.soundFrames; i++) {
+			int const v = abs(gs.sound[i]);
+			peak = v > peak ? v : peak;
+			power += (uint64_t) ((int64_t) v * v);
+		}
+		loudest = power > loudest ? power : loudest;
 		for (int i = 1; i < gs.soundFrames; i++) {
 			flips += (gs.sound[2 * i] > 0) != (gs.sound[2 * i - 2] > 0);
 		}
@@ -120,6 +129,7 @@ int main(int argc, char** argv) {
 		}
 	}
 	printf("track %d pc %06x text %d newvideo %02x %dx%d sound %u picture %016llx\n", gs.m.drives[0].track, gs.m.cpu.pc.d, gs.m.text, gs.m.newVideo, gs.width, gs.height, flips, (unsigned long long) hash);
+	printf("sound peak %d, loudest frame's mean square %.0f, volume %d\n", peak, loudest / 1572.0, gs.m.soundControl & 15);
 	printf("every frame and its sound %016llx\n", (unsigned long long) all);
 	FILE* out = argc > 4 && *argv[4] ? fopen(argv[4], "wb") : NULL;
 	if (out) {

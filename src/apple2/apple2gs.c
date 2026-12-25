@@ -376,8 +376,11 @@ static void soundRun(uint32_t until) {
 				for (int i = 0; i < 2; i++) {
 					// The speaker rests wherever it's left, so the level settles back to the middle, in about 20 ms
 					int32_t const in = m->soundSum[i] / (int32_t) GS_SAMPLE_CLOCKS;
-					int32_t const out = in - m->soundRest[i] / 1024;
-					m->soundRest[i] += out;
+					int32_t const level = in - m->soundRest[i] / 1024;
+					m->soundRest[i] += level;
+					// The machine starts at volume 5 of 15 and most games leave it there: that's made as loud as other
+					// machines are
+					int32_t const out = level * 3;
 					gs->sound[2 * gs->soundFrames + i] = (int16_t) (out > 32767 ? 32767 : out < -32768 ? -32768 : out);
 				}
 				gs->soundFrames++;
