@@ -181,7 +181,9 @@ static void cassetteRun(struct Electron* m, unsigned cycles) {
 		}
 	}
 	if (m->tape && (m->control & 0x40)) {
-		acornTapeRun(&m->tapeAt, m->tape, m->tapeSpeed, cycles, cassette(m) == TAPE_IN && (m->status & INT_FULL), m, tapeBit);
+		// (Between blocks the system has the tape's interrupts off while it prints, which takes long in Modes 0 to 3)
+		bool const busy = !(m->enabled & (INT_FULL | INT_TONE));
+		acornTapeRun(&m->tapeAt, m->tape, m->tapeSpeed, cycles, cassette(m) == TAPE_IN && (m->status & INT_FULL), busy, m, tapeBit);
 	}
 }
 

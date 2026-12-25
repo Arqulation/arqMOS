@@ -66,7 +66,8 @@ void acornTapeCommand(const struct ArqTape* tape, char command[ACORN_TAPE_COMMAN
 		uint8_t const first = p[n + 20], second = p[n + 21];
 		// A BASIC program begins so, and says it starts in BASIC's ROM or at some page. Machine code may hide behind one
 		bool const hides = starts > loads && starts < 0x8000 && ((starts | loads) & 0xFF) && starts - loads >= basicEnds(tape, i);
-		if (first != 0x0D || second >= 0x80 || hides) {
+		bool const locked = p[n + 13] & 1;  // only to be run
+		if (first != 0x0D || second >= 0x80 || hides || locked) {
 			strcpy(command, !starts || starts == 0xFFFF ? "*E.\"\"\r" : "*RUN\r");
 		} else if (plain && n > 1 && n < 12) {
 			// By name, as some look for it where it was typed

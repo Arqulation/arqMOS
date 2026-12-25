@@ -416,7 +416,7 @@ static void serialRun(struct Bbc* m, unsigned cycles) {
 		}
 	}
 	if (m->tape && (s->ula & (ULA_MOTOR | ULA_RS423)) == ULA_MOTOR) {
-		acornTapeRun(&s->tape, m->tape, m->tapeSpeed, cycles, s->full, m, tapeBit);
+		acornTapeRun(&s->tape, m->tape, m->tapeSpeed, cycles, s->full, false, m, tapeBit);
 	}
 }
 

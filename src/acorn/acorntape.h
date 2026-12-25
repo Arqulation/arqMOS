@@ -44,8 +44,8 @@ static inline int acornPulse(struct AcornTape* t, uint32_t length) {
 }
 
 // Runs the tape while its motor is on, speed times as fast as it was, and gives each bit or gap to bit().
-// unread: the machine has a byte that the program hasn't taken yet
-static inline __attribute__((always_inline)) void acornTapeRun(struct AcornTape* t, const struct ArqTape* tape, unsigned speed, unsigned cycles, bool unread, void* machine, void (*bit)(void* machine, int bit)) {
+// unread: the machine has a byte that the program hasn't taken yet; busy: the program isn't listening for a tone now
+static inline __attribute__((always_inline)) void acornTapeRun(struct AcornTape* t, const struct ArqTape* tape, unsigned speed, unsigned cycles, bool unread, bool busy, void* machine, void (*bit)(void* machine, int bit)) {
 	enum { AHEAD_MOST = 600 * ACORN_CLOCK, HEADER_BYTES = 32 };
 	speed = speed ? speed : 1;
 	// A fast tape waits for the last byte to be read, until a real one would be there too: no byte is lost that wouldn't
@@ -58,7 +58,7 @@ static inline __attribute__((always_inline)) void acornTapeRun(struct AcornTape*
 		// Programs take a block's first bytes one by one, in the time that a real tape gives them, and need some of the
 		// tone before to be ready
 		bool const bytes = tape->blocks[t->at.block].kind == ARQ_TAPE_FRAMED;
-		speed = !bytes ? (speed + 1) / 2 : t->at.byte < HEADER_BYTES ? 1 : speed;
+		speed = !bytes ? (busy ? 1 : (speed + 1) / 2) : t->at.byte < HEADER_BYTES ? 1 : speed;
 	}
 	t->left -= (int32_t) (cycles * 7 / 4 * speed);
 	t->ahead += t->ahead < AHEAD_MOST ? cycles * (speed - 1) : 0;
