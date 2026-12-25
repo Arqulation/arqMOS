@@ -62,6 +62,8 @@ int main(int argc, char** argv) {
 	struct A2Input input = { { 128, 128, 128, 128 }, { false, false, false }, { 0 }, false, false, false, 0, 0, false };
 	bool const trace = getenv("GSRUN_TRACE");
 	uint32_t flips = 0;
+	uint8_t* const states = getenv("GSRUN_STATES") ? malloc(gsStateSize()) : NULL;
+	uint64_t all = 14695981039346656037ull;
 	for (int f = 0; f < frames; f++) {
 		if (*keys && f >= next) {
 			next = f + (*keys == '^' ? 60 : 8);
@@ -71,7 +73,24 @@ int main(int argc, char** argv) {
 			}
 			keys++;
 		}
+		if (states) {
+			// Into a machine that has been somewhere else since
+			gsSave(&gs, states);
+			memset(&gs.m, 0x55, sizeof(gs.m));
+			if (!gsLoadState(&gs, states, gsStateSize())) {
+				printf("STATE REFUSED\n");
+				return 4;
+			}
+		}
 		gsRunFrame(&gs, &input);
+		for (int y = 0; y < gs.height; y++) {
+			for (int x = 0; x < gs.width; x++) {
+				all = (all ^ gs.picture[y][x]) * 1099511628211ull;
+			}
+		}
+		for (int i = 0; i < 2 * gs.soundFrames; i++) {
+			all = (all ^ (uint16_t) gs.sound[i]) * 1099511628211ull;
+		}
 		memset(input.keys, 0, sizeof(input.keys));
 		for (int i = 1; i < gs.soundFrames; i++) {
 			flips += (gs.sound[2 * i] > 0) != (gs.sound[2 * i - 2] > 0);
@@ -101,6 +120,7 @@ int main(int argc, char** argv) {
 		}
 	}
 	printf("track %d pc %06x text %d newvideo %02x %dx%d sound %u picture %016llx\n", gs.m.drives[0].track, gs.m.cpu.pc.d, gs.m.text, gs.m.newVideo, gs.width, gs.height, flips, (unsigned long long) hash);
+	printf("every frame and its sound %016llx\n", (unsigned long long) all);
 	FILE* out = argc > 4 && *argv[4] ? fopen(argv[4], "wb") : NULL;
 	if (out) {
 		fprintf(out, "P6\n%d %d\n255\n", gs.width, gs.height * 2);
