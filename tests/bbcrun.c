@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
 		FILE* f = fopen(getenv("BBCRUN_DISK"), "rb");
 		size_t const size = f ? fread(image, 1, sizeof(image), f) : 0;
 		m.drives.disk[0] = arqDiskOpen(image, size);
+		m.drives.protect[0] = m.drives.disk[0] && arqDiskKind(m.drives.disk[0]) == ARQ_DISK_FSD;  // originals have no notch
 		if (!m.drives.disk[0] || !readInto(argv[1], getenv("BBCRUN_DFS") ? getenv("BBCRUN_DFS") : "dnfs120.rom", m.roms.banks[0], BBC_BANK)) {
 			fprintf(stderr, "no disk or no DFS\n");
 			return 2;
@@ -130,6 +131,11 @@ int main(int argc, char** argv) {
 	if (getenv("BBCRUN_DISK")) {
 		printf("8271: command %02x (%02x %02x %02x) step %u result %02x, output %02x, tracks %u %u\n", m.fdc.command, m.fdc.params[0], m.fdc.params[1],
 			m.fdc.params[2], m.fdc.step, m.fdc.result, m.fdc.output, m.fdc.cylinder[0], m.fdc.cylinder[1]);
+	}
+	if (getenv("BBCRUN_RAM")) {
+		FILE* f = fopen(getenv("BBCRUN_RAM"), "wb");
+		fwrite(m.ram, 1, sizeof(m.ram), f);
+		fclose(f);
 	}
 	printf("pc %04X, %llu cycles, %.3f fps, %llu samples, hash %016llx\n", m.cpu.pc, (unsigned long long) m.cycles,
 		frames * (double) BBC_CLOCK / m.cycles, (unsigned long long) samples, (unsigned long long) hash);
