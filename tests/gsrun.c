@@ -8,7 +8,7 @@
 #include <string.h>
 
 // gsrun <folder of ROMs> <disk, or -> <frames> [picture.ppm] [keys]: runs an Apple IIGS headless and prints the text screen,
-// where it stopped and a hash of the picture. The ROMs are the files of MAME's apple2gs set.
+// where it stopped and a hash of the picture. The ROMs are the files of MAME's apple2gs set, with apple2ee's characters.
 
 static size_t readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
 	char path[4096];
@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
 	// This one's halves are the other way round
 	memcpy(gs.rom + 0x30000, last, 0x10000);
 	memcpy(gs.rom + 0x20000, last + 0x10000, 0x10000);
-	ok &= readInto(argv[1], "apple2gs.chr", gs.chars, GS_CHARS_SIZE) == GS_CHARS_SIZE;
+	ok &= readInto(argv[1], "342-0265-a.chr", gs.chars, GS_CHARS_SIZE) == GS_CHARS_SIZE;
 	if (!ok) {
 		fprintf(stderr, "ROMs missing from %s\n", argv[1]);
 		return 2;
