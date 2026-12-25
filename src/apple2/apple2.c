@@ -393,6 +393,192 @@ static bool iieStatus(const struct A2Machine* m, unsigned which) {
 	}
 }
 
+// The 3.5-inch drive's card. Its ROM is made here: the four bytes that say what it is; the two entries ProDOS and
+// SmartPort programs call, where Apple's card had them, as some games go straight there; and a start-up that reads
+// block 0 and jumps to it. The entries hand the call to prodosCall or smartPortCall by a write to the card and come
+// back with its answer. They start as they do because some games take the third byte, 1, for the drive's number.
+static uint8_t blockRom(unsigned at) {
+	static const uint8_t rom[] = {
+		0xA2, 0x20, 0xA2, 0x00, 0xA2, 0x03, 0xA2, 0x00,              // $C500 LDX #$20, #$00, #$03, #$00
+		0x80, 0x1D,                                                  // $C508 BRA $C527
+		0x38, 0xB0, 0x01,                                            // $C50A ProDOS: SEC, BCS $C50E
+		0x18,                                                        // $C50D SmartPort: CLC
+		0xB0, 0x05, 0x8D, 0xD1, 0xC0, 0x80, 0x03,                    // $C50E BCS $C515, STA $C0D1, BRA $C518
+		0x8D, 0xD0, 0xC0,                                            // $C515 STA $C0D0
+		0xAE, 0xD2, 0xC0, 0xAC, 0xD3, 0xC0, 0xAD, 0xD1, 0xC0,        // $C518 LDX $C0D2, LDY $C0D3, LDA $C0D1
+		0xC9, 0x01, 0xAD, 0xD1, 0xC0, 0x60,                          // CMP #$01, LDA $C0D1, RTS: carry and not zero for an error
+		0xA9, 0x01, 0x85, 0x42, 0xA9, 0x50, 0x85, 0x43,              // $C527 read, slot 5 drive 1,
+		0xA9, 0x00, 0x85, 0x44, 0x85, 0x46, 0x85, 0x47, 0xA9, 0x08, 0x85, 0x45,  // block 0 to $0800
+		0x20, 0x0A, 0xC5, 0xB0, 0x05, 0xA2, 0x50, 0x4C, 0x01, 0x08,  // JSR $C50A, BCS, LDX #$50, JMP $0801
+		0x4C, 0x00, 0xE0,                                            // JMP $E000: BASIC
+	};
+	return at < sizeof(rom) ? rom[at] : at == 0xFE ? 0xBF : at == 0xFF ? 0x0A : 0;
+}
+
+// Memory as the CPU has it now
+static uint8_t peek(const struct Apple2* a2, uint16_t address) {
+	const uint8_t* const page = a2->readPage[address >> 8];
+	return page ? page[address & 0xFF] : 0;
+}
+
+static void poke(struct Apple2* a2, uint16_t address, uint8_t value) {
+	uint8_t* const page = a2->writePage[address >> 8];
+	if (page) {
+		page[address & 0xFF] = value;
+	}
+}
+
+static uint16_t peek16(const struct Apple2* a2, uint16_t address) {
+	return (uint16_t) (peek(a2, address) | peek(a2, (uint16_t) (address + 1)) << 8);
+}
+
+enum { BLOCK_BAD_CALL = 0x01, BLOCK_BAD_CONTROL = 0x21, BLOCK_IO_ERROR = 0x27, BLOCK_NO_DEVICE = 0x28, BLOCK_PROTECTED = 0x2B, BLOCK_BAD_BLOCK = 0x2D, BLOCK_OFFLINE = 0x2F };
+
+static uint8_t blockMove(struct Apple2* a2, bool write, uint16_t buffer, uint32_t block) {
+	struct A2Disk* const disk = a2->disks[0];
+	uint8_t bytes[A2_BLOCK_SIZE];
+	if (!disk || !disk->blocks) {
+		return BLOCK_OFFLINE;
+	}
+	if (block >= disk->blockCount) {
+		return BLOCK_BAD_BLOCK;
+	}
+	if (!write) {
+		if (!a2DiskReadBlock(disk, block, a2->m.driveMarks, bytes)) {
+			return BLOCK_IO_ERROR;
+		}
+		for (unsigned i = 0; i < A2_BLOCK_SIZE; i++) {
+			poke(a2, (uint16_t) (buffer + i), bytes[i]);
+		}
+		return 0;
+	}
+	if (disk->writeProtected) {
+		return BLOCK_PROTECTED;
+	}
+	for (unsigned i = 0; i < A2_BLOCK_SIZE; i++) {
+		bytes[i] = peek(a2, (uint16_t) (buffer + i));
+	}
+	a2->m.blockBusy = 60;
+	return a2DiskWriteBlock(disk, block, bytes) ? 0 : BLOCK_IO_ERROR;
+}
+
+static uint8_t formatBlocks(const struct Apple2* a2) {
+	const struct A2Disk* const disk = a2->disks[0];
+	return !disk || !disk->blocks ? BLOCK_OFFLINE : disk->writeProtected ? BLOCK_PROTECTED : 0;
+}
+
+// ProDOS's call, with its command, unit, buffer and block at $42
+static uint8_t prodosCall(struct Apple2* a2) {
+	struct A2Machine* m = &a2->m;
+	const struct A2Disk* const disk = a2->disks[0];
+	uint8_t const command = peek(a2, 0x42);
+	if (peek(a2, 0x43) & 0x80) {
+		return BLOCK_NO_DEVICE;
+	}
+	switch (command) {
+	case 0:
+		if (!disk || !disk->blocks) {
+			return BLOCK_OFFLINE;
+		}
+		m->blockX = (uint8_t) disk->blockCount;
+		m->blockY = (uint8_t) (disk->blockCount >> 8);
+		return disk->writeProtected ? BLOCK_PROTECTED : 0;
+	case 1: case 2:
+		return blockMove(a2, command == 2, peek16(a2, 0x44), peek16(a2, 0x46));
+	case 3:
+		return formatBlocks(a2);
+	}
+	return BLOCK_BAD_CALL;
+}
+
+static uint8_t usualMarks(struct A2Machine* m) {
+	memcpy(m->driveMarks, a2UsualMarks, A2_MARKS);
+	return 0;
+}
+
+// Changes bytes in the drive's table of what it looks for, which has each mark backwards: the one before the data
+// from 1, the one before a sector's number from 18. The rest is what it writes between them. A list that doesn't fit is code
+// for the processor in Apple's other 3.5-inch drive, which some games send to either.
+static uint8_t setMarks(struct Apple2* a2, uint16_t list) {
+	enum { TABLE = 22 };
+	unsigned const size = peek16(a2, list), start = peek(a2, (uint16_t) (list + 2));
+	if (!size || start + size - 1 > TABLE) {
+		return 0;
+	}
+	for (unsigned i = 0; i < size - 1; i++) {
+		unsigned const at = start + i;
+		uint8_t const value = peek(a2, (uint16_t) (list + 3 + i));
+		if (at >= 1 && at <= 3) {
+			a2->m.driveMarks[6 - at] = value;
+		} else if (at >= 18 && at <= 20) {
+			a2->m.driveMarks[20 - at] = value;
+		}
+	}
+	return 0;
+}
+
+// A SmartPort call: its number and the address of its parameters come after the JSR
+static uint8_t smartPortCall(struct Apple2* a2) {
+	struct A2Machine* m = &a2->m;
+	const struct A2Disk* const disk = a2->disks[0] && a2->disks[0]->blocks ? a2->disks[0] : NULL;
+	uint16_t const low = (uint16_t) (0x100 | (uint8_t) (m->cpu.s + 1)), high = (uint16_t) (0x100 | (uint8_t) (m->cpu.s + 2));
+	uint16_t const from = (uint16_t) (peek(a2, low) | peek(a2, high) << 8);
+	uint8_t const command = peek(a2, (uint16_t) (from + 1));
+	uint16_t const list = peek16(a2, (uint16_t) (from + 2));
+	poke(a2, low, (uint8_t) (from + 3));
+	poke(a2, high, (uint8_t) ((from + 3) >> 8));
+	uint8_t const unit = peek(a2, (uint16_t) (list + 1)), code = peek(a2, (uint16_t) (list + 4));
+	uint16_t const buffer = peek16(a2, (uint16_t) (list + 2));
+	uint32_t const block = peek16(a2, (uint16_t) (list + 4)) | (uint32_t) peek(a2, (uint16_t) (list + 6)) << 16;
+	if (unit > 1 || (!unit && command != 0 && command != 4 && command != 5)) {
+		return BLOCK_NO_DEVICE;
+	}
+	switch (command) {
+	case 0: {
+		uint8_t out[25] = { 0 };
+		unsigned size = 0;
+		uint32_t const count = disk ? disk->blockCount : 0;
+		uint8_t const status = (uint8_t) (0xE8 | (disk ? 0x10 : 0) | (disk && disk->writeProtected ? 4 : 0));
+		if (!unit) {
+			if (code) {
+				return BLOCK_BAD_CONTROL;
+			}
+			out[0] = 1;  // drives
+			size = 8;
+		} else if (code == 0 || code == 3) {
+			out[0] = status;
+			out[1] = (uint8_t) count;
+			out[2] = (uint8_t) (count >> 8);
+			size = 4;
+			if (code) {
+				static const char name[] = "DISK 3.5        ";
+				out[4] = 8;
+				memcpy(out + 5, name, 16);
+				out[21] = 1;  // Apple's 3.5-inch drive, whose marks can be changed
+				out[22] = 0xC0;
+				size = 25;
+			}
+		} else {
+			return BLOCK_BAD_CONTROL;
+		}
+		for (unsigned i = 0; i < size; i++) {
+			poke(a2, (uint16_t) (buffer + i), out[i]);
+		}
+		m->blockX = (uint8_t) size;
+		return 0;
+	}
+	case 1: case 2:
+		return blockMove(a2, command == 2, buffer, block);
+	case 3:
+		return formatBlocks(a2);
+	case 4:
+		return unit && code == 7 ? setMarks(a2, buffer) : unit && code == 8 ? usualMarks(m) : 0;
+	case 5:
+		return usualMarks(m);
+	}
+	return BLOCK_BAD_CALL;
+}
+
 // $C080 to $C08F: which bank the language card has at $D000, and whether it's read or written. It
 // takes two reads of an odd address in a row to let it be written.
 static void cardSwitch(struct A2Machine* m, unsigned which, bool write) {
@@ -475,6 +661,14 @@ static uint8_t io(struct Apple2* a2, uint16_t address, bool write, uint8_t value
 			return m->shift;
 		}
 		break;
+	case 0xD:
+		if (a2->blockCard && write && !(low & 14)) {
+			m->blockX = m->blockY = 0;
+			m->blockA = low & 1 ? smartPortCall(a2) : prodosCall(a2);
+		} else if (a2->blockCard && !write && (low & 15) >= 1 && (low & 15) <= 3) {
+			return (low & 3) == 1 ? m->blockA : (low & 3) == 2 ? m->blockX : m->blockY;
+		}
+		break;
 	}
 	return m->bus;
 }
@@ -496,7 +690,10 @@ static uint8_t slotRead(struct Apple2* a2, uint16_t address) {
 			return a2->roms.system[address - 0xC000];
 		}
 	}
-	if (page != 0xC6) {
+	if (page == 0xC5 && a2->blockCard) {
+		return blockRom(address & 0xFF);
+	}
+	if (page != 0xC6 || a2->blockCard) {
 		return m->bus;
 	}
 	// People with disks of both kinds had a card of each; here it's the card for the disk that's in
@@ -558,6 +755,10 @@ void a2Power(struct Apple2* a2) {
 	}
 	m->text = 1;
 	m->random = 0x2A6D365B;
+	usualMarks(m);
+	if (a2->disks[0]) {
+		a2->blockCard = a2->disks[0]->blocks != NULL;
+	}
 	m->cardBank1 = 0;
 	m->cardWrite = 1;
 	m->cpu.p = FLAG_U | FLAG_I;
@@ -639,6 +840,7 @@ void a2RunFrame(struct Apple2* a2, const struct A2Input* input) {
 		m->button[i] = input->button[i];
 	}
 	readKeyboard(a2, input);
+	m->blockBusy -= m->blockBusy != 0;
 	a2->soundFrames = 0;
 	a2->frameDone = false;
 	if (a2->model == A2_IIE) {
@@ -683,13 +885,16 @@ bool a2LoadState(struct Apple2* a2, const void* in, size_t size) {
 	}
 	m->line %= A2_LINES;
 	m->column %= A2_LINE_CYCLES;
-	uint8_t* const switches[] = {
-		&m->text, &m->mixed, &m->page2, &m->hires, &m->store80, &m->auxRead, &m->auxWrite, &m->auxZero, &m->internal,
-		&m->slot3, &m->internalC8, &m->columns80, &m->altChars, &m->dhires, &m->cardRead, &m->cardWrite,
-		&m->cardPrewrite, &m->cardBank1, &m->capsOff, &m->capsHeld, &m->keyDown, &m->speaker, &m->drive, &m->motor, &m->q6, &m->q7, &m->flux,
+#define AT(name) offsetof(struct A2Machine, name)
+	static const size_t switches[] = {
+		AT(text), AT(mixed), AT(page2), AT(hires), AT(store80), AT(auxRead), AT(auxWrite), AT(auxZero), AT(internal),
+		AT(slot3), AT(internalC8), AT(columns80), AT(altChars), AT(dhires), AT(cardRead), AT(cardWrite), AT(cardPrewrite),
+		AT(cardBank1), AT(capsOff), AT(capsHeld), AT(keyDown), AT(speaker), AT(drive), AT(motor), AT(q6), AT(q7), AT(flux),
 	};
+#undef AT
 	for (size_t i = 0; i < sizeof(switches) / sizeof(*switches); i++) {
-		*switches[i] = *switches[i] != 0;
+		uint8_t* const at = (uint8_t*) m + switches[i];
+		*at = *at != 0;
 	}
 	if (a2->model != A2_IIE) {
 		m->store80 = m->auxRead = m->auxWrite = m->auxZero = m->columns80 = m->dhires = 0;

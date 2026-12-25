@@ -10,7 +10,8 @@
 // a2run <folder of ROMs> <disk, or -> [frames] [picture.ppm] [keys]: runs an Apple II headless and
 // prints the text screen, where it stopped and a hash of the picture. keys are typed from frame 600 on, one
 // as each is read (~ is Return, ! the Reset key, ^ waits 60). The ROMs are the files of
-// MAME's apple2p, apple2ee and a2diskiing sets. A2RUN_IIE=1 runs the enhanced IIe instead.
+// MAME's apple2p, apple2ee and a2diskiing sets. A2RUN_IIE=1 runs the enhanced IIe instead,
+// and A2RUN_II=1 the first Apple II (apple2's files).
 
 static size_t readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
 	char path[4096];
@@ -32,14 +33,16 @@ int main(int argc, char** argv) {
 	static struct A2Disk disk;
 	static const char* const parts[6] = { "341-0011.d0", "341-0012.d8", "341-0013.e0", "341-0014.e8", "341-0015.f0", "341-0020-00.f8" };
 	bool ok = true;
-	a2.model = getenv("A2RUN_IIE") ? A2_IIE : A2_II_PLUS;
+	static const char* const integer[6] = { "", "", "341-0001-00.e0", "341-0002-00.e8", "341-0003-00.f0", "341-0020-00.f8" };
+	a2.model = getenv("A2RUN_IIE") ? A2_IIE : getenv("A2RUN_II") ? A2_II : A2_II_PLUS;
 	if (a2.model == A2_IIE) {
 		ok &= readInto(argv[1], "342-0304-a.e10", a2.roms.system, 0x2000) == 0x2000;
 		ok &= readInto(argv[1], "342-0303-a.e8", a2.roms.system + 0x2000, 0x2000) == 0x2000;
 		ok &= readInto(argv[1], "342-0265-a.chr", a2.roms.chars, 0x1000) == 0x1000;
 	} else {
-		for (int i = 0; i < 6; i++) {
-			ok &= readInto(argv[1], parts[i], a2.roms.system + 0x1000 + i * 0x800, 0x800) == 0x800;
+		memset(a2.roms.system, 0xFF, sizeof(a2.roms.system));
+		for (int i = a2.model == A2_II ? 2 : 0; i < 6; i++) {
+			ok &= readInto(argv[1], (a2.model == A2_II ? integer : parts)[i], a2.roms.system + 0x1000 + i * 0x800, 0x800) == 0x800;
 		}
 		ok &= readInto(argv[1], "341-0036.chr", a2.roms.chars, 0x800) == 0x800;
 	}
@@ -58,6 +61,13 @@ int main(int argc, char** argv) {
 			return 3;
 		}
 		a2Insert(&a2, 0, &disk);
+		unsigned bad = 0;
+		for (unsigned b = 0; b < disk.blockCount; b++) {
+			bad += disk.badBlocks[b >> 3] >> (b & 7) & 1;
+		}
+		if (disk.blocks) {
+			printf("3.5-inch, %u blocks, %u of them unreadable\n", disk.blockCount, bad);
+		}
 	}
 	int const frames = argc > 3 ? atoi(argv[3]) : 600;
 	const char* keys = argc > 5 ? argv[5] : "";
@@ -83,7 +93,7 @@ int main(int argc, char** argv) {
 		}
 		if (getenv("A2RUN_STATES")) {
 			// Every frame from a state of the one before it: the same results, or something isn't in the state
-			static uint8_t state[sizeof(struct A2Machine)], changes[A2_CHANGES_MOST];
+			static uint8_t state[sizeof(struct A2Machine)], changes[8 + A2_BLOCKS * (2 + A2_BLOCK_SIZE)];
 			size_t const used = a2DiskChangesSize(&disk);
 			a2Save(&a2, state);
 			a2DiskChangesSave(&disk, changes, sizeof(changes));

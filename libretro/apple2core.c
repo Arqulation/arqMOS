@@ -237,17 +237,27 @@ static bool readModelRoms(enum A2Model model) {
 		{ "341-0011.d0", 0x6f05f949 }, { "341-0012.d8", 0x1f08087c }, { "341-0013.e0", 0x2b8d9a89 },
 		{ "341-0014.e8", 0x5719871a }, { "341-0015.f0", 0x9a04eecf }, { "341-0020-00.f8", 0x079589c4 },
 	};
+	static const struct { const char* name; uint32_t crc; } first[] = {
+		{ "341-0001-00.e0", 0xc0a4ad3b }, { "341-0002-00.e8", 0xa99c2cf6 }, { "341-0003-00.f0", 0x62230d38 }, { "341-0020-00.f8", 0x079589c4 },
+	};
 	memset(&a2.roms, 0, sizeof(a2.roms));
+	memset(a2.roms.system, 0xFF, sizeof(a2.roms.system));
 	bool good = true;
 	if (model == A2_IIE) {
 		good = readRom("342-0304-a.e10", 0x443aa7c4, a2.roms.system, 0x2000) &&
 			readRom("342-0303-a.e8", 0x95e10034, a2.roms.system + 0x2000, 0x2000) &&
 			readRom("342-0265-a.chr", 0x2651014d, a2.roms.chars, 0x1000);
+	} else if (model == A2_II) {
+		for (int i = 0; i < 4 && good; i++) {
+			good = readRom(first[i].name, first[i].crc, a2.roms.system + 0x2000 + i * 0x800, 0x800);
+		}
 	} else {
 		for (int i = 0; i < 6 && good; i++) {
 			good = readRom(plus[i].name, plus[i].crc, a2.roms.system + 0x1000 + i * 0x800, 0x800);
 		}
-		good = good && readRom("341-0036.chr", 0x64f415c6, a2.roms.chars, 0x800);
+	}
+	if (model != A2_IIE) {
+		good = good && (readRom("341-0036.chr", 0x64f415c6, a2.roms.chars, 0x800) || readRom("a2.chr", 0x64f415c6, a2.roms.chars, 0x800));
 	}
 	good = good && readRom("341-0027-a.p5", 0xce7144f6, a2.roms.boot, A2_PROM_SIZE) &&
 		readRom("341-0028-a.rom", 0xb72a2c70, a2.roms.logic, A2_PROM_SIZE);
@@ -259,17 +269,19 @@ static bool readModelRoms(enum A2Model model) {
 	return good;
 }
 
-// Powers on the model the option says: Auto is a IIe, but for a disk that says it's only for those before it.
-// Without that one's ROMs, the other.
+// Powers on the model the option says: Auto is a IIe, but for a disk that says it's only for those before it: a II
+// for one that needs its Integer BASIC, else a II Plus.
+// Without that one's ROMs, the other. A 3.5-inch disk always has a IIe.
 static bool powerOn(void) {
 	const char* const wanted = optionValue(environ_cb, "arq_mos_a2_model");
 	uint16_t const machines = a2.disks[0] ? a2.disks[0]->machines : 0;
 	bool const older = (machines & (A2_FOR_II | A2_FOR_II_PLUS)) && !(machines & (A2_FOR_IIE | A2_FOR_IIE_ENHANCED));
-	enum A2Model const model = wanted && !strcmp(wanted, "iiplus") ? A2_II_PLUS : wanted && !strcmp(wanted, "iie") ? A2_IIE :
-		older ? A2_II_PLUS : A2_IIE;
-	if (!readModelRoms(model) && !readModelRoms(model == A2_IIE ? A2_II_PLUS : A2_IIE)) {
+	bool const blocks = a2.disks[0] && a2.disks[0]->blocks;
+	enum A2Model const model = blocks ? A2_IIE : wanted && !strcmp(wanted, "iiplus") ? A2_II_PLUS : wanted && !strcmp(wanted, "iie") ? A2_IIE :
+		wanted && !strcmp(wanted, "ii") ? A2_II : !older ? A2_IIE : machines & A2_FOR_II_PLUS ? A2_II_PLUS : A2_II;
+	if (!readModelRoms(model) && (blocks || !readModelRoms(model == A2_IIE ? A2_II_PLUS : A2_IIE))) {
 		struct retro_message message = { "arqMOS: the Apple II needs its ROMs in the system folder: apple2ee.zip for the IIe, "
-			"or apple2p.zip and a2diskiing.zip for the II Plus", 600 };
+			"or apple2p.zip, apple2.zip and a2diskiing.zip for the II Plus and II", 600 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
@@ -305,8 +317,8 @@ static size_t changesSize(const struct ArqDisk* disk) {
 }
 
 static size_t changesMost(const struct ArqDisk* disk, unsigned cylinders, unsigned heads) {
-	(void) disk, (void) cylinders, (void) heads;
-	return A2_CHANGES_MOST;
+	(void) cylinders, (void) heads;
+	return a2DiskChangesMost((const struct A2Disk*) disk);
 }
 
 static bool changesSave(const struct ArqDisk* disk, uint8_t* out, size_t size) {
@@ -342,7 +354,7 @@ bool a2cLoad(retro_environment_t environment, const struct retro_game_info* game
 	a2cUnload();
 	struct DisksGame const how = { .extensions = A2C_DISKS, .cylinders = A2_TRACKS, .heads = 1, .insert = insertDisk, .kind = &diskKind };
 	if (!disksOpen(environ_cb, NULL, game, &how)) {
-		struct retro_message message = { "arqMOS: this isn't a 5.25-inch Apple II disk (3.5-inch ones aren't supported)", 480 };
+		struct retro_message message = { "arqMOS: this isn't an Apple II disk image it knows", 480 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
@@ -456,7 +468,7 @@ void a2cRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_
 	}
 	resetHeld = pressed[KEY_RESET];
 	a2RunFrame(&a2, &input);
-	disksFrame(a2.m.motor);
+	disksFrame(a2.m.motor || a2.m.blockBusy);
 	if (a2.soundFrames) {
 		audio(a2.sound, (size_t) a2.soundFrames);
 	}

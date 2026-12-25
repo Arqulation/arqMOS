@@ -99,9 +99,9 @@ static struct OptionChoice onOffChoices[] = {
 // their order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator.
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_mos_a2_model", "Apple II Model", "Model",
-		"Auto: an enhanced IIe, or a II Plus for a disk that says it's only for the computers before the IIe. A few "
-		"old games need the II Plus. Applies on Restart.",
-		NULL, "system", { { "auto", "Auto" }, { "iie", "Apple IIe" }, { "iiplus", "Apple II Plus" }, { NULL, NULL } }, "auto" },
+		"Auto: an enhanced IIe, or a II Plus or II for a disk that says it's only for those. A few old games need the "
+		"II Plus, and a few the II, for its Integer BASIC. Applies on Restart.",
+		NULL, "system", { { "auto", "Auto" }, { "iie", "Apple IIe" }, { "iiplus", "Apple II Plus" }, { "ii", "Apple II" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_crv_region", "CreatiVision Region", "Region",
 		"The CreatiVision sold in Europe and Australia, with the TMS9929A at 50 Hz, or Japan's, with the "
 		"TMS9918A at 60 Hz. Changing it restarts the console.",
@@ -116,8 +116,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "video", { { "disabled", "Off" }, { "25", "25%" }, { "half", "50%" }, { "75", "75%" }, { "enabled", "100%" },
 		{ NULL, NULL } }, "disabled" },
 	{ "arq_mos_a2_picture", "Apple II Screen", "Screen",
-		"A colour television's picture, or a monochrome monitor's, which 80-column text is clearer on.",
-		NULL, "video", { { "color", "Colour" }, { "white", "White" }, { "green", "Green" }, { "amber", "Amber" }, { NULL, NULL } }, "color" },
+		"A color television's picture, or a monochrome monitor's, which 80-column text is clearer on.",
+		NULL, "video", { { "color", "Color" }, { "white", "White" }, { "green", "Green" }, { "amber", "Amber" }, { NULL, NULL } }, "color" },
 	{ "arq_mos_crv_clicks", "CreatiVision Sound Chip Clicks", "Sound Chip Clicks",
 		"On: the sound chip as MAME has it, so the keyboard scan clicks in quiet stretches (a few to dozens of "
 		"times a second) and the sound is quieter. Which a real console does isn't known.",
