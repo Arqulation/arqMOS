@@ -4,6 +4,7 @@
 #include "apple2core.h"
 
 #include "apple2/apple2.h"
+#include "apple2/apple2gs.h"
 #include "disks.h"
 #include "files.h"
 #include "keys.h"
@@ -20,12 +21,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 static retro_environment_t environ_cb;
 static struct Apple2 a2;
+static struct Apple2Gs gs;
+static bool isGs;
 static bool loaded;
 static uint16_t colors[16];
-static uint16_t video[A2C_WIDTH * A2C_HEIGHT];
+static uint16_t video[A2C_MOST_WIDTH * A2C_MOST_HEIGHT];
+static unsigned shownWidth, shownHeight;
 
 // --- Keys: those of A2Input by their codes, and the rest past them
 enum { KEY_SHIFT = 128, KEY_CONTROL, KEY_CAPS, KEY_RESET, KEY_BUTTON0, KEY_BUTTON1, KEY_MOUSE, KEYS };
@@ -194,7 +199,8 @@ void a2cReadOptions(void) {
 }
 
 // --- ROMs: MAME's files, known by their contents, loose in the system folder or in MAME's sets there
-static const char* const romSets[] = { "apple2ee.zip", "apple2e.zip", "apple2p.zip", "apple2.zip", "a2diskiing.zip", "diskii13.zip" };
+static const char* const romSets[] = { "apple2ee.zip", "apple2e.zip", "apple2p.zip", "apple2.zip", "a2diskiing.zip", "diskii13.zip",
+	"apple2gs.zip", "apple2gsr1.zip" };
 
 static bool romIs(const uint8_t* data, size_t size, size_t wanted, uint32_t crc) {
 	return data && size == wanted && (uint32_t) crc32(0, data, (uInt) size) == crc;
@@ -277,7 +283,37 @@ static bool readModelRoms(enum A2Model model) {
 // Powers on the model the option says: Auto is a IIe, but for a disk that says it's only for those before it: a II
 // for one that needs its Integer BASIC, else a II Plus.
 // Without that one's ROMs, the other. A 3.5-inch disk always has a IIe.
+static bool gsPowerOn(void) {
+	bool const old = optionIs(environ_cb, "arq_mos_a2_model", "iigs1");
+	static uint8_t last[0x20000];
+	bool good;
+	if (old) {
+		memset(gs.rom, 0xFF, 0x20000);
+		good = readRom("342-0077-b", 0x42f124b0, gs.rom + 0x20000, 0x20000);
+	} else {
+		good = readRom("341-0728", 0x8d410067, gs.rom, 0x20000) && readRom("341-0748", 0x18190283, last, 0x20000);
+		// This one's halves are the other way round
+		memcpy(gs.rom + 0x30000, last, 0x10000);
+		memcpy(gs.rom + 0x20000, last + 0x10000, 0x10000);
+	}
+	good = good && (readRom("342-0265-a.chr", 0x2651014d, gs.chars, GS_CHARS_SIZE) || readRom("apple2gs.chr", 0x91e53cd8, gs.chars, GS_CHARS_SIZE));
+	if (!good) {
+		struct retro_message message = { old ? "arqMOS: the Apple IIGS (ROM 01) needs apple2gsr1.zip and apple2ee.zip in the system folder" :
+			"arqMOS: the Apple IIGS needs apple2gs.zip and apple2ee.zip in the system folder", 600 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	gs.rom01 = old;
+	gsPower(&gs);
+	stickMoves[0] = stickMoves[1] = 0;
+	buttonsWait = true;
+	return true;
+}
+
 static bool powerOn(void) {
+	if (isGs) {
+		return gsPowerOn();
+	}
 	const char* const wanted = optionValue(environ_cb, "arq_mos_a2_model");
 	uint16_t const machines = a2.disks[0] ? a2.disks[0]->machines : 0;
 	bool const older = (machines & (A2_FOR_II | A2_FOR_II_PLUS)) && !(machines & (A2_FOR_IIE | A2_FOR_IIE_ENHANCED));
@@ -337,6 +373,86 @@ static bool changesLoad(struct ArqDisk* disk, const uint8_t* in, size_t size) {
 	return a2DiskChangesLoad((struct A2Disk*) disk, in, size);
 }
 
+static struct ArqDisk* openGs(const uint8_t* data, size_t size, const char* name) {
+	struct GsDisk* const disk = calloc(1, sizeof(*disk));
+	if (disk && !gsDiskOpen(disk, data, size, name)) {
+		free(disk);
+		return NULL;
+	}
+	return (struct ArqDisk*) disk;
+}
+
+static void closeGs(struct ArqDisk* disk) {
+	if (!disk) {
+		return;
+	}
+	for (unsigned i = 0; i < 2; i++) {
+		if (gs.disks[i] == (struct GsDisk*) disk) {
+			gsInsert(&gs, i, NULL);
+		}
+	}
+	gsDiskClose((struct GsDisk*) disk);
+	free(disk);
+}
+
+static bool changedGs(const struct ArqDisk* disk) {
+	return gsDiskChanged((const struct GsDisk*) disk);
+}
+
+static size_t changesSizeGs(const struct ArqDisk* disk) {
+	return gsDiskChangesSize((const struct GsDisk*) disk);
+}
+
+static size_t changesMostGs(const struct ArqDisk* disk, unsigned cylinders, unsigned heads) {
+	(void) cylinders, (void) heads;
+	return gsDiskChangesMost((const struct GsDisk*) disk);
+}
+
+static bool changesSaveGs(const struct ArqDisk* disk, uint8_t* out, size_t size) {
+	return gsDiskChangesSave((const struct GsDisk*) disk, out, size);
+}
+
+static bool changesLoadGs(struct ArqDisk* disk, const uint8_t* in, size_t size) {
+	return gsDiskChangesLoad((struct GsDisk*) disk, in, size);
+}
+
+static const struct DisksKind gsKind = { openGs, closeGs, changedGs, changesSizeGs, changesMostGs, changesSaveGs, changesLoadGs };
+
+// Drive 1 is the one the frontend changes. One that's in drive 2 comes out of it, and what was in drive 1 goes there.
+static void insertGs(struct ArqDisk* disk, unsigned side) {
+	(void) side;
+	struct GsDisk* const was = gs.disks[0];
+	if (disk && gs.disks[1] == (struct GsDisk*) disk) {
+		gsInsert(&gs, 1, was);
+	}
+	if (was != (struct GsDisk*) disk) {
+		gsInsert(&gs, 0, (struct GsDisk*) disk);
+	}
+}
+
+// Whether to be a IIGS: when the option says so, or for a game in a folder of that name, or a .woz only for it
+static bool wantsGs(const struct retro_game_info* game) {
+	const char* const wanted = optionValue(environ_cb, "arq_mos_a2_model");
+	if (wanted && strcmp(wanted, "auto")) {
+		return !strncmp(wanted, "iigs", 4);
+	}
+	const uint8_t* const data = game->data;
+	if (data && game->size > 62 && !memcmp(data, "WOZ2", 4) && !memcmp(data + 12, "INFO", 4) && data[21] == 2) {
+		uint8_t const machines = data[60];
+		if (machines) {
+			return (machines & 0x20) && !(machines & (A2_FOR_IIE | A2_FOR_IIE_ENHANCED | A2_FOR_IIC));
+		}
+	}
+	bool starts = true;
+	for (const char* p = game->path; p && *p; p++) {
+		if (starts && !strncasecmp(p, "apple2gs", 8) && (p[8] == '/' || p[8] == '\\')) {
+			return true;
+		}
+		starts = *p == '/' || *p == '\\';
+	}
+	return false;
+}
+
 static const struct DisksKind diskKind = { openDisk, closeDisk, diskChanged, changesSize, changesMost, changesSave, changesLoad };
 
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
@@ -361,7 +477,23 @@ bool a2cLoad(retro_environment_t environment, const struct retro_game_info* game
 	environ_cb = environment;
 	a2cUnload();
 	struct DisksGame const how = { .extensions = A2C_DISKS, .cylinders = A2_TRACKS, .heads = 1, .insert = insertDisk, .kind = &diskKind };
-	if (!disksOpen(environ_cb, NULL, game, &how)) {
+	struct DisksGame const howGs = { .extensions = A2C_DISKS, .cylinders = 80, .heads = 2, .insert = insertGs, .kind = &gsKind };
+	memset(&gs.m, 0, sizeof(gs.m));
+	gs.disks[0] = gs.disks[1] = NULL;
+	// A IIGS here has only 3.5-inch drives, so a 5.25-inch disk is for the others
+	isGs = wantsGs(game) && disksOpen(environ_cb, NULL, game, &howGs);
+	if (isGs) {
+		gsInsert(&gs, 1, (struct GsDisk*) disksGet(1));
+		time_t const now = time(NULL);
+		struct tm* const local = localtime(&now);
+		if (local) {
+			// Seconds since 1904 began, by the clock on the wall
+			int64_t const year = local->tm_year + 1900;
+			int64_t const days = 365 * (year - 1904) + (year - 1901) / 4 + local->tm_yday;
+			gs.m.seconds = (uint32_t) (((days * 24 + local->tm_hour) * 60 + local->tm_min) * 60 + local->tm_sec);
+		}
+	}
+	if (!isGs && !disksOpen(environ_cb, NULL, game, &how)) {
 		struct retro_message message = { "arqMOS: this isn't an Apple II disk image it knows", 480 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
@@ -375,8 +507,8 @@ bool a2cLoad(retro_environment_t environment, const struct retro_game_info* game
 	a2cReadOptions();
 	static struct retro_memory_descriptor descriptors[2];
 	static struct retro_memory_map map = { descriptors, 2 };
-	descriptors[0] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, a2.m.ram[0], 0, 0x00000, 0, 0, 0x10000, NULL };
-	descriptors[1] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, a2.m.ram[1], 0, 0x10000, 0, 0, 0x10000, NULL };
+	descriptors[0] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, a2cRam(), 0, 0x00000, 0, 0, 0x10000, NULL };
+	descriptors[1] = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, a2cRam() + 0x10000, 0, 0x10000, 0, 0, 0x10000, NULL };
 	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 	return true;
 }
@@ -387,6 +519,7 @@ void a2cUnload(void) {
 		oskUse(NULL, 0);
 	}
 	loaded = false;
+	isGs = false;
 }
 
 bool a2cLoaded(void) {
@@ -398,11 +531,11 @@ void a2cReset(void) {
 }
 
 double a2cFps(void) {
-	return A2_FPS;
+	return isGs ? GS_FPS : A2_FPS;
 }
 
 double a2cSoundRate(void) {
-	return A2_SOUND_RATE;
+	return isGs ? GS_SOUND_RATE : A2_SOUND_RATE;
 }
 
 // --- A frame
@@ -480,58 +613,115 @@ static void readInput(struct A2Input* input, retro_input_state_t state, retro_in
 	input->caps = pressed[KEY_CAPS];
 }
 
+void a2cSize(unsigned* width, unsigned* height) {
+	*width = isGs ? (unsigned) gs.width : A2C_WIDTH;
+	*height = isGs ? 2 * (unsigned) gs.height : A2C_HEIGHT;
+}
+
+// Each of the machine's lines is two of the picture's
+static void draw(unsigned width, unsigned height) {
+	for (unsigned y = 0; y < height / 2; y++) {
+		uint16_t* const to = video + 2 * y * width;
+		if (isGs) {
+			const uint32_t* const from = gs.picture[y];
+			for (unsigned x = 0; x < width; x++) {
+				to[x] = (uint16_t) ((from[x] >> 8 & 0xF800) | (from[x] >> 5 & 0x07E0) | (from[x] >> 3 & 0x001F));
+			}
+		} else {
+			const uint8_t* const from = a2.picture + y * A2_WIDTH;
+			for (unsigned x = 0; x < width; x++) {
+				to[x] = colors[from[x]];
+			}
+		}
+		memcpy(to + width, to, width * sizeof(*to));
+	}
+}
+
 void a2cRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_input_state_t state, retro_input_state_t typed) {
 	struct A2Input input;
 	readInput(&input, state, typed);
 	// Reset works as the key is let go, as the computer's does
 	if (resetHeld && !pressed[KEY_RESET]) {
-		a2ResetKey(&a2);
+		if (isGs) {
+			gsResetKey(&gs);
+		} else {
+			a2ResetKey(&a2);
+		}
 	}
 	resetHeld = pressed[KEY_RESET];
-	a2RunFrame(&a2, &input);
-	disksFrame(a2.m.motor || a2.m.blockBusy);
-	if (a2.soundFrames) {
-		audio(a2.sound, (size_t) a2.soundFrames);
+	if (isGs) {
+		gsRunFrame(&gs, &input);
+		disksFrame(gs.m.diskActive);
+		audio(gs.sound, (size_t) gs.soundFrames);
+	} else {
+		a2RunFrame(&a2, &input);
+		disksFrame(a2.m.motor || a2.m.blockBusy);
+		if (a2.soundFrames) {
+			audio(a2.sound, (size_t) a2.soundFrames);
+		}
+	}
+	unsigned width, height;
+	a2cSize(&width, &height);
+	if (width != shownWidth || height != shownHeight) {
+		struct retro_game_geometry geometry = { width, height, A2C_MOST_WIDTH, A2C_MOST_HEIGHT, 4.0f / 3.0f };
+		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geometry);
+		shownWidth = width;
+		shownHeight = height;
 	}
 	int av = RETRO_AV_ENABLE_VIDEO;
 	bool dupe = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
 		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe) {
-		show(NULL, A2C_WIDTH, A2C_HEIGHT, A2C_WIDTH * sizeof(uint16_t));
+		show(NULL, width, height, width * sizeof(uint16_t));
 		return;
 	}
-	for (int y = 0; y < A2_HEIGHT; y++) {
-		const uint8_t* const from = a2.picture + y * A2_WIDTH;
-		uint16_t* const to = video + 2 * y * A2C_WIDTH;
-		for (int x = 0; x < A2_WIDTH; x++) {
-			to[x] = colors[from[x]];
-		}
-		memcpy(to + A2C_WIDTH, to, A2C_WIDTH * sizeof(*to));
-	}
-	oskDraw(video, A2C_WIDTH, A2C_WIDTH, A2C_HEIGHT);
-	show(video, A2C_WIDTH, A2C_HEIGHT, A2C_WIDTH * sizeof(uint16_t));
+	draw(width, height);
+	oskDraw(video, width, width, height);
+	show(video, width, height, width * sizeof(uint16_t));
 }
 
-// --- States: the machine, the on-screen keyboard, whether Reset is held and the buttons wait, and the disks
+// --- States: the machine, the on-screen keyboard, whether Reset is held and the buttons wait, which disk is in the
+// IIGS's drive 2 (counted from 1), and the disks
 
-enum { EXTRA = OSK_STATE_SIZE + 2 };
+enum { EXTRA = OSK_STATE_SIZE + 3 };
+
+static size_t machineSize(void) {
+	return isGs ? gsStateSize() : a2StateSize();
+}
 
 size_t a2cStateSize(void) {
-	return a2StateSize() + EXTRA + disksStateSize();
+	return machineSize() + EXTRA + disksStateSize();
 }
 
 bool a2cSave(void* out) {
-	uint8_t* const p = (uint8_t*) out + a2StateSize();
-	a2Save(&a2, out);
+	uint8_t* const p = (uint8_t*) out + machineSize();
+	if (isGs) {
+		gsSave(&gs, out);
+	} else {
+		a2Save(&a2, out);
+	}
 	oskSave(p);
 	p[OSK_STATE_SIZE] = resetHeld;
 	p[OSK_STATE_SIZE + 1] = buttonsWait;
+	p[OSK_STATE_SIZE + 2] = 0;
+	for (unsigned i = 0; isGs && gs.disks[1] && i < DISKS_MOST; i++) {
+		if (disksGet(i) == (struct ArqDisk*) gs.disks[1]) {
+			p[OSK_STATE_SIZE + 2] = (uint8_t) (i + 1);
+		}
+	}
 	return disksSave(p + EXTRA);
 }
 
 bool a2cLoadState(const void* in, size_t size) {
-	const uint8_t* const p = (const uint8_t*) in + a2StateSize();
-	if (size < a2cStateSize() || !disksLoad(p + EXTRA, disksStateSize()) || !a2LoadState(&a2, in, a2StateSize())) {
+	const uint8_t* const p = (const uint8_t*) in + machineSize();
+	if (size < a2cStateSize() || !disksLoad(p + EXTRA, disksStateSize())) {
+		return false;
+	}
+	if (isGs) {
+		uint8_t const second = p[OSK_STATE_SIZE + 2];
+		gs.disks[1] = second ? (struct GsDisk*) disksGet(second - 1u) : NULL;
+	}
+	if (isGs ? !gsLoadState(&gs, in, gsStateSize()) : !a2LoadState(&a2, in, a2StateSize())) {
 		return false;
 	}
 	oskLoad(p, OSK_STATE_SIZE);
@@ -541,5 +731,9 @@ bool a2cLoadState(const void* in, size_t size) {
 }
 
 uint8_t* a2cRam(void) {
-	return a2.m.ram[0];
+	return isGs ? gs.m.ram[0] : a2.m.ram[0];
+}
+
+uint8_t* a2cBattery(void) {
+	return isGs ? gs.m.battery : NULL;
 }

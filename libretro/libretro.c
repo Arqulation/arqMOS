@@ -100,8 +100,10 @@ static struct OptionChoice onOffChoices[] = {
 static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_mos_a2_model", "Apple II Model", "Model",
 		"Auto: an enhanced IIe, or a II Plus or II for a disk that says it's only for those. A few old games need the "
-		"II Plus, and a few the II, for its Integer BASIC. Applies on Restart.",
-		NULL, "system", { { "auto", "Auto" }, { "iie", "Apple IIe" }, { "iiplus", "Apple II Plus" }, { "ii", "Apple II" }, { NULL, NULL } }, "auto" },
+		"II Plus, and a few the II, for its Integer BASIC. A game in a folder named apple2gs gets the IIGS, whose oldest games "
+		"need ROM 01. Applies on Restart, or when the game is next loaded for a change to or from the IIGS.",
+		NULL, "system", { { "auto", "Auto" }, { "iie", "Apple IIe" }, { "iiplus", "Apple II Plus" }, { "ii", "Apple II" },
+		{ "iigs", "Apple IIGS (ROM 03)" }, { "iigs1", "Apple IIGS (ROM 01)" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_crv_region", "CreatiVision Region", "Region",
 		"The CreatiVision sold in Europe and Australia, with the TMS9929A at 50 Hz, or Japan's, with the "
 		"TMS9918A at 60 Hz. Changing it restarts the console.",
@@ -301,7 +303,9 @@ void retro_get_system_info(struct retro_system_info* info) {
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
 	if (a2cLoaded()) {
-		info->geometry = (struct retro_game_geometry) { A2C_WIDTH, A2C_HEIGHT, A2C_WIDTH, A2C_HEIGHT, 4.0f / 3.0f };
+		unsigned width, height;
+		a2cSize(&width, &height);
+		info->geometry = (struct retro_game_geometry) { width, height, A2C_MOST_WIDTH, A2C_MOST_HEIGHT, 4.0f / 3.0f };
 		info->timing.fps = a2cFps();
 		info->timing.sample_rate = a2cSoundRate();
 		return;
@@ -1778,7 +1782,7 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 
 void* retro_get_memory_data(unsigned id) {
 	if (a2cLoaded()) {
-		return id == RETRO_MEMORY_SYSTEM_RAM ? a2cRam() : NULL;
+		return id == RETRO_MEMORY_SYSTEM_RAM ? a2cRam() : id == RETRO_MEMORY_SAVE_RAM ? a2cBattery() : NULL;
 	}
 	if (crvLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? creativision.m.ram : id == RETRO_MEMORY_VIDEO_RAM ? creativision.m.vdp.vram : NULL;
@@ -1794,7 +1798,7 @@ void* retro_get_memory_data(unsigned id) {
 
 size_t retro_get_memory_size(unsigned id) {
 	if (a2cLoaded()) {
-		return id == RETRO_MEMORY_SYSTEM_RAM ? A2C_RAM_SIZE : 0;
+		return id == RETRO_MEMORY_SYSTEM_RAM ? A2C_RAM_SIZE : id == RETRO_MEMORY_SAVE_RAM && a2cBattery() ? A2C_BATTERY_SIZE : 0;
 	}
 	if (crvLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(creativision.m.ram) : id == RETRO_MEMORY_VIDEO_RAM ? sizeof(creativision.m.vdp.vram) : 0;

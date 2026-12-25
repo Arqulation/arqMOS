@@ -14,7 +14,7 @@
 #include <stdint.h>
 
 #define A2C_DISKS "dsk|do|po|nib|woz|2mg"
-enum { A2C_WIDTH = 560, A2C_HEIGHT = 384 };
+enum { A2C_WIDTH = 560, A2C_HEIGHT = 384, A2C_MOST_WIDTH = 640, A2C_MOST_HEIGHT = 400 };
 
 // Fills in the values of the options that pick keys, before the options go to the frontend
 void a2cPrepareOptions(struct retro_core_option_v2_definition* definitions);
@@ -35,6 +35,10 @@ bool a2cSave(void* out);
 bool a2cLoadState(const void* in, size_t size);
 // Main memory's 64 KiB and then the IIe's auxiliary 64 KiB
 uint8_t* a2cRam(void);
+// The IIGS's battery-backed settings, NULL for the others
+uint8_t* a2cBattery(void);
+enum { A2C_BATTERY_SIZE = 256 };
+void a2cSize(unsigned* width, unsigned* height);
 enum { A2C_RAM_SIZE = 0x20000 };
 
 #endif

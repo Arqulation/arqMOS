@@ -598,7 +598,7 @@ static bool diskSense(void) {
 	const struct GsMachine* m = &gs->m;
 	const struct GsDrive* const drive = diskDrive();
 	const struct GsDisk* const disk = diskIn(drive);
-	if (!drive || drive != m->drives) {
+	if (!drive) {
 		// Nothing is there to pull the line down
 		return true;
 	}
@@ -663,10 +663,9 @@ static void diskBit(struct GsDrive* drive, struct GsTrack* track) {
 			m->diskHand |= 0x80;
 			m->diskBits = 8;
 		}
-		if (track && track->count && !diskIn(drive)->writeProtected) {
+		if (track && track->count && !diskIn(drive)->writeProtected && gsDiskWrite(track)) {
 			uint8_t const mask = (uint8_t) (0x80 >> (at & 7));
 			track->bits[at >> 3] = (uint8_t) ((track->bits[at >> 3] & ~mask) | (m->diskShift & 0x80 ? mask : 0));
-			track->changed = true;
 		}
 		m->diskShift = (uint8_t) (m->diskShift << 1);
 		m->diskBits--;

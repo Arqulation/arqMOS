@@ -210,13 +210,132 @@ bool gsDiskOpen(struct GsDisk* disk, const uint8_t* data, size_t size, const cha
 	}
 	if (!ok) {
 		gsDiskClose(disk);
+		return false;
 	}
-	return ok;
+	uint32_t hash = 2166136261u;
+	for (size_t i = 0; i < size; i++) {
+		hash = (hash ^ data[i]) * 16777619u;
+	}
+	disk->hash = hash;
+	return true;
 }
 
 void gsDiskClose(struct GsDisk* disk) {
 	for (int t = 0; t < GS_TRACKS; t++) {
 		free(disk->tracks[t].bits);
+		free(disk->tracks[t].original);
 	}
 	memset(disk, 0, sizeof(*disk));
+}
+
+static size_t bytesOf(const struct GsTrack* track) {
+	return ((size_t) track->count + 7) / 8;
+}
+
+bool gsDiskWrite(struct GsTrack* track) {
+	if (!track->original) {
+		track->original = malloc(bytesOf(track));
+		if (!track->original) {
+			return false;
+		}
+		memcpy(track->original, track->bits, bytesOf(track));
+	}
+	return true;
+}
+
+bool gsDiskChanged(const struct GsDisk* disk) {
+	return gsDiskChangesSize(disk) != 0;
+}
+
+// The hash and the count of tracks, and for each its number and its bits
+
+static size_t sizeOf(const struct GsDisk* disk, bool all, uint32_t* count) {
+	size_t size = 0;
+	*count = 0;
+	for (int t = 0; t < GS_TRACKS; t++) {
+		const struct GsTrack* const track = &disk->tracks[t];
+		if (track->bits && (all || track->original)) {
+			size += 4 + bytesOf(track);
+			++*count;
+		}
+	}
+	return size ? 8 + size : 0;
+}
+
+size_t gsDiskChangesSize(const struct GsDisk* disk) {
+	uint32_t count;
+	return sizeOf(disk, false, &count);
+}
+
+size_t gsDiskChangesMost(const struct GsDisk* disk) {
+	uint32_t count;
+	return sizeOf(disk, true, &count);
+}
+
+static void put32(uint8_t* p, uint32_t value) {
+	for (int i = 0; i < 4; i++) {
+		p[i] = (uint8_t) (value >> 8 * i);
+	}
+}
+
+bool gsDiskChangesSave(const struct GsDisk* disk, uint8_t* out, size_t size) {
+	uint32_t count;
+	if (size < sizeOf(disk, false, &count)) {
+		return false;
+	}
+	memset(out, 0, size);
+	if (!count) {
+		return true;
+	}
+	put32(out, disk->hash);
+	put32(out + 4, count);
+	out += 8;
+	for (uint32_t t = 0; t < GS_TRACKS; t++) {
+		const struct GsTrack* const track = &disk->tracks[t];
+		if (track->original) {
+			put32(out, t);
+			memcpy(out + 4, track->bits, bytesOf(track));
+			out += 4 + bytesOf(track);
+		}
+	}
+	return true;
+}
+
+bool gsDiskChangesLoad(struct GsDisk* disk, const uint8_t* in, size_t size) {
+	uint32_t const count = size >= 8 ? le(in + 4, 4) : 0;
+	if (count > GS_TRACKS || (count && le(in, 4) != disk->hash)) {
+		return false;
+	}
+	// All looked at before any is taken
+	size_t at = 8;
+	int last = -1;
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t const t = size - at >= 4 ? le(in + at, 4) : GS_TRACKS;
+		if (t >= GS_TRACKS || (int) t <= last || !disk->tracks[t].bits || size - at - 4 < bytesOf(&disk->tracks[t]) || !gsDiskWrite(&disk->tracks[t])) {
+			return false;
+		}
+		last = (int) t;
+		at += 4 + bytesOf(&disk->tracks[t]);
+	}
+	for (int t = 0; t < GS_TRACKS; t++) {
+		struct GsTrack* const track = &disk->tracks[t];
+		if (track->original) {
+			memcpy(track->bits, track->original, bytesOf(track));
+		}
+	}
+	bool kept[GS_TRACKS] = { false };
+	at = 8;
+	for (uint32_t i = 0; i < count; i++) {
+		uint32_t const t = le(in + at, 4);
+		memcpy(disk->tracks[t].bits, in + at + 4, bytesOf(&disk->tracks[t]));
+		kept[t] = true;
+		at += 4 + bytesOf(&disk->tracks[t]);
+	}
+	for (int t = 0; t < GS_TRACKS; t++) {
+		if (!kept[t]) {
+			free(disk->tracks[t].original);
+			disk->tracks[t].original = NULL;
+		}
+	}
+	return true;
 }
