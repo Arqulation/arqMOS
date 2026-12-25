@@ -49,6 +49,10 @@ static const uint8_t diskCodes[64] = {
 	0xED, 0xEE, 0xEF, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF,
 };
 
+uint8_t a2DiskCode(unsigned six) {
+	return diskCodes[six & 63];
+}
+
 // The six bits a byte on the disk stands for, 64 for a byte that isn't one of theirs
 static uint8_t nextSix(struct Reader* r) {
 	uint8_t const value = nextByte(r);

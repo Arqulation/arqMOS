@@ -58,6 +58,8 @@ bool a2DiskOpen(struct A2Disk* disk, const uint8_t* data, size_t size, const cha
 void a2DiskClose(struct A2Disk* disk);
 // The track under a quarter track, to be written: a blank one where there was none. NULL when it can't be.
 struct A2Track* a2DiskWritten(struct A2Disk* disk, unsigned quarter);
+// The byte on a disk that stands for six bits
+uint8_t a2DiskCode(unsigned six);
 // A block of a 3.5-inch disk; false when it can't be read or written. marks are those the drive looks for.
 bool a2DiskReadBlock(const struct A2Disk* disk, uint32_t block, const uint8_t* marks, uint8_t* out);
 bool a2DiskWriteBlock(struct A2Disk* disk, uint32_t block, const uint8_t* in);

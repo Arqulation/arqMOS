@@ -572,6 +572,205 @@ static uint8_t mouseRead(void) {
 	return m->mouseY;
 }
 
+// The disk controller (Apple's IWM) and its 3.5-inch drives
+
+enum { DISK_MOTOR = 1, DISK_SECOND = 2, DISK_Q6 = 4, DISK_Q7 = 8 };
+
+static struct GsDrive* diskDrive(void) {
+	struct GsMachine* m = &gs->m;
+	return m->diskActive && (m->diskReg & 0x40) ? &m->drives[m->diskSwitches & DISK_SECOND ? 1 : 0] : NULL;
+}
+
+static struct GsDisk* diskIn(const struct GsDrive* drive) {
+	return drive ? gs->disks[drive - gs->m.drives] : NULL;
+}
+
+static struct GsTrack* diskTrack(const struct GsDrive* drive) {
+	struct GsDisk* const disk = diskIn(drive);
+	return disk && drive->spinning ? &disk->tracks[drive->track * 2 + (gs->m.diskReg >> 7)] : NULL;
+}
+
+// What the drive answers on its one line, asked by its other lines and which head is chosen
+static bool diskSense(void) {
+	const struct GsMachine* m = &gs->m;
+	const struct GsDrive* const drive = diskDrive();
+	const struct GsDisk* const disk = diskIn(drive);
+	if (!drive || drive != m->drives) {
+		// Nothing is there to pull the line down
+		return true;
+	}
+	switch ((m->diskLines & 7) | (m->diskReg >> 7) << 3) {
+	case 0: return drive->outward;
+	case 1: return true;                    // done stepping
+	case 2: return !drive->spinning;
+	case 3: return drive->changed;
+	case 6: return true;                    // has two heads
+	case 8: return !disk;
+	case 9: return disk && !disk->writeProtected;
+	case 10: return drive->track != 0;
+	case 11: return drive->spinning && disk && (m->line / 4 & 1);   // 60 pulses a turn
+	case 14: return !drive->spinning;
+	default: return false;
+	}
+}
+
+static void diskCommand(void) {
+	struct GsMachine* m = &gs->m;
+	struct GsDrive* const drive = diskDrive();
+	if (!drive) {
+		return;
+	}
+	switch ((m->diskLines & 7) | (m->diskReg >> 7) << 3) {
+	case 0: drive->outward = 0; break;
+	case 4: drive->outward = 1; break;
+	case 1:
+		if (drive->outward) {
+			drive->track -= drive->track > 0;
+		} else {
+			drive->track += drive->track < 79;
+		}
+		break;
+	case 2: drive->spinning = 1; break;
+	case 6: drive->spinning = 0; break;
+	case 12: drive->changed = 0; break;
+	}
+}
+
+static void diskBit(struct GsDrive* drive, struct GsTrack* track) {
+	struct GsMachine* m = &gs->m;
+	bool bit = false;
+	uint32_t at = 0;
+	if (track && track->count) {
+		at = drive->at < track->count ? drive->at : drive->at % track->count;
+		bit = track->bits[at >> 3] >> (~at & 7) & 1;
+		drive->at = at + 1 == track->count ? 0 : at + 1;
+	}
+	if (m->diskSwitches & DISK_Q7) {
+		if (!m->diskWriting) {
+			return;
+		}
+		if (!m->diskBits) {
+			if (m->diskHand & 0x80) {
+				// Nothing came in time
+				m->diskHand &= (uint8_t) ~0x40;
+				m->diskWriting = 0;
+				return;
+			}
+			m->diskShift = m->diskData;
+			m->diskHand |= 0x80;
+			m->diskBits = 8;
+		}
+		if (track && track->count && !diskIn(drive)->writeProtected) {
+			uint8_t const mask = (uint8_t) (0x80 >> (at & 7));
+			track->bits[at >> 3] = (uint8_t) ((track->bits[at >> 3] & ~mask) | (m->diskShift & 0x80 ? mask : 0));
+			track->changed = true;
+		}
+		m->diskShift = (uint8_t) (m->diskShift << 1);
+		m->diskBits--;
+		return;
+	}
+	// The head finds something in a long run of 0s
+	m->diskZeros = bit ? 0 : m->diskZeros < 4 ? m->diskZeros + 1 : 4;
+	if (m->diskZeros == 4) {
+		m->random = m->random * 1103515245u + 12345;
+		bit = (m->random >> 16 & 7) < 2;
+	}
+	m->diskShift = (uint8_t) (m->diskShift << 1 | bit);
+	if (m->diskShift & 0x80) {
+		m->diskData = m->diskShift;
+		m->diskShift = 0;
+		m->diskGone = 0;
+	}
+}
+
+// A bit goes by every 2 us, or 4 as the older drives have it
+static void diskRun(uint32_t until) {
+	struct GsMachine* m = &gs->m;
+	if (until <= m->diskAt) {
+		return;
+	}
+	uint32_t const span = until - m->diskAt;
+	m->diskAt = until;
+	if (m->diskGone) {
+		if (m->diskGone <= span) {
+			m->diskData = 0;
+			m->diskGone = 0;
+		} else {
+			m->diskGone -= span;
+		}
+	}
+	if (!m->diskActive) {
+		return;
+	}
+	struct GsDrive* const drive = diskDrive();
+	struct GsTrack* const track = diskTrack(drive);
+	m->diskPart += span * 11;
+	uint32_t const bit = m->diskMode & 8 ? 315 : 630;
+	while (m->diskPart >= bit) {
+		m->diskPart -= bit;
+		diskBit(drive, track);
+	}
+}
+
+static uint8_t diskAccess(unsigned which, bool write, uint8_t value) {
+	struct GsMachine* m = &gs->m;
+	diskRun(m->clock);
+	bool const on = which & 1;
+	if (which < 8) {
+		uint8_t const line = (uint8_t) (1 << (which >> 1)), before = m->diskLines;
+		m->diskLines = on ? before | line : before & (uint8_t) ~line;
+		if (line == 8 && on && !(before & 8)) {
+			diskCommand();
+		}
+	} else {
+		uint8_t const line = (uint8_t) (1 << (which >> 1 & 3)), before = m->diskSwitches;
+		m->diskSwitches = on ? before | line : before & (uint8_t) ~line;
+		if (m->diskSwitches & DISK_MOTOR) {
+			m->diskActive = 1;
+			m->diskOff = 0;
+		} else if (m->diskActive && !m->diskOff) {
+			if (m->diskMode & 4) {
+				m->diskActive = 0;
+			} else {
+				m->diskOff = 18396;
+			}
+		}
+		if ((m->diskSwitches ^ before) & DISK_Q7) {
+			m->diskWriting = (m->diskSwitches & DISK_Q7) && m->diskActive;
+			m->diskShift = m->diskBits = 0;
+			m->diskData = 0;
+			m->diskHand = m->diskWriting ? 0xC0 : m->diskHand & 0xBF;
+		}
+	}
+	if (write && on && (m->diskSwitches & (DISK_Q6 | DISK_Q7)) == (DISK_Q6 | DISK_Q7)) {
+		if (m->diskSwitches & DISK_MOTOR) {
+			m->diskData = value;
+			m->diskHand &= 0x7F;
+		} else {
+			m->diskMode = value;
+		}
+	}
+	switch (m->diskSwitches & (DISK_Q6 | DISK_Q7)) {
+	case 0: {
+		uint8_t const out = m->diskActive ? m->diskData : 0xFF;
+		if (m->diskActive && (out & 0x80) && !m->diskGone) {
+			m->diskGone = 28;
+		}
+		return out;
+	}
+	case DISK_Q6:
+		m->diskShift = 0;
+		return (uint8_t) ((m->diskMode & 0x1F) | (m->diskActive ? 0x20 : 0) | (diskSense() ? 0x80 : 0));
+	case DISK_Q7: return m->diskHand | 0x3F;
+	}
+	return 0xFF;
+}
+
+void gsInsert(struct Apple2Gs* machine, unsigned drive, struct GsDisk* disk) {
+	machine->disks[drive] = disk;
+	machine->m.drives[drive].changed = 1;
+}
+
 // $C000 to $C0FF
 
 static uint32_t frameClock(void) {
@@ -635,6 +834,9 @@ static uint8_t io(unsigned address, bool write, uint8_t value) {
 	if (which >= 0x80 && which < 0x90) {
 		cardSwitch(which & 15, write);
 		return 0;
+	}
+	if (which >= 0xE0 && which < 0xF0) {
+		return diskAccess(which & 15, write, value);
 	}
 	if (which >= 0x90) {
 		return 0xFF;
@@ -743,6 +945,7 @@ static uint8_t io(unsigned address, bool write, uint8_t value) {
 		return 0;
 	case 0x31:
 		if (write) {
+			diskRun(m->clock);
 			m->diskReg = value & 0xC0;
 		}
 		return m->diskReg;
@@ -1074,6 +1277,11 @@ static void endLine(void) {
 	struct GsMachine* m = &gs->m;
 	soundRun(GS_LINE_CLOCKS);
 	m->soundAt = 0;
+	diskRun(GS_LINE_CLOCKS);
+	m->diskAt = 0;
+	if (m->diskOff && !--m->diskOff) {
+		m->diskActive = 0;
+	}
 	if (m->line < GS_HEIGHT) {
 		drawLine(m->line);
 		if ((m->newVideo & 0x80) && (m->slow[1][0x9D00 + m->line] & 0x40)) {
@@ -1179,6 +1387,8 @@ void gsPower(struct Apple2Gs* machine) {
 	gs->m.textColor = 0xF6;
 	gs->m.border = 6;
 	gs->m.voicesAt = 16;
+	gs->m.random = 1;
+	gs->m.drives[0].changed = gs->m.drives[1].changed = 1;
 	gs->width = A2_WIDTH;
 	gs->height = A2_HEIGHT;
 	reset();

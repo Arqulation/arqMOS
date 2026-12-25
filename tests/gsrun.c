@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// gsrun <folder of ROMs> <frames> [picture.ppm] [keys]: runs an Apple IIGS headless and prints the text screen,
+// gsrun <folder of ROMs> <disk, or -> <frames> [picture.ppm] [keys]: runs an Apple IIGS headless and prints the text screen,
 // where it stopped and a hash of the picture. The ROMs are the files of MAME's apple2gs set.
 
 static size_t readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
@@ -22,8 +22,8 @@ static size_t readInto(const char* folder, const char* name, uint8_t* out, size_
 }
 
 int main(int argc, char** argv) {
-	if (argc < 3) {
-		fprintf(stderr, "usage: gsrun <roms> <frames> [picture.ppm] [keys]\n");
+	if (argc < 4) {
+		fprintf(stderr, "usage: gsrun <roms> <disk or -> <frames> [picture.ppm] [keys]\n");
 		return 2;
 	}
 	static struct Apple2Gs gs;
@@ -39,8 +39,18 @@ int main(int argc, char** argv) {
 		return 2;
 	}
 	gsPower(&gs);
-	int const frames = atoi(argv[2]);
-	const char* keys = argc > 4 ? argv[4] : "";
+	static struct GsDisk disk;
+	if (strcmp(argv[2], "-")) {
+		static uint8_t image[4 << 20];
+		size_t const size = readInto(".", argv[2], image, sizeof(image));
+		if (!gsDiskOpen(&disk, image, size, argv[2])) {
+			printf("NOT LOADED\n");
+			return 3;
+		}
+		gsInsert(&gs, 0, &disk);
+	}
+	int const frames = atoi(argv[3]);
+	const char* keys = argc > 5 ? argv[5] : "";
 	int next = 300;
 	struct A2Input input = { { 128, 128, 128, 128 }, { false, false, false }, { 0 }, false, false, false, 0, 0, false };
 	bool const trace = getenv("GSRUN_TRACE");
@@ -83,8 +93,8 @@ int main(int argc, char** argv) {
 			hash = (hash ^ gs.picture[y][x]) * 1099511628211ull;
 		}
 	}
-	printf("pc %06x text %d newvideo %02x %dx%d sound %u picture %016llx\n", gs.m.cpu.pc.d, gs.m.text, gs.m.newVideo, gs.width, gs.height, flips, (unsigned long long) hash);
-	FILE* out = argc > 3 && *argv[3] ? fopen(argv[3], "wb") : NULL;
+	printf("track %d pc %06x text %d newvideo %02x %dx%d sound %u picture %016llx\n", gs.m.drives[0].track, gs.m.cpu.pc.d, gs.m.text, gs.m.newVideo, gs.width, gs.height, flips, (unsigned long long) hash);
+	FILE* out = argc > 4 && *argv[4] ? fopen(argv[4], "wb") : NULL;
 	if (out) {
 		fprintf(out, "P6\n%d %d\n255\n", gs.width, gs.height * 2);
 		for (int y = 0; y < gs.height * 2; y++) {

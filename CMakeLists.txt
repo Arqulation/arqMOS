@@ -17,6 +17,7 @@ set(CORE_SOURCES
 	src/creativision/creativision.c
 	src/apple2/apple2.c
 	src/apple2/apple2gs.c
+	src/apple2/gsdisk.c
 	src/apple2/a2disk.c
 )
 

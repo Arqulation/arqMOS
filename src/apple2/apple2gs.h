@@ -5,6 +5,7 @@
 #define ARQ_MOS_APPLE2GS_H
 
 #include "apple2.h"
+#include "gsdisk.h"
 #include "w65816.h"
 
 // The Apple IIGS (ROM 03): a 65C816 at 2.8 MHz with fast memory of its own, beside a whole Apple IIe at 1 MHz
@@ -23,6 +24,12 @@ struct GsVoice {
 	uint8_t volume, data, pointer, control, size;
 	bool irq;
 	uint32_t at;
+};
+
+// A 3.5-inch drive
+struct GsDrive {
+	uint8_t track, outward, spinning, changed;
+	uint32_t at;                   // the next bit to pass its head
 };
 
 // All of the machine a state holds, but the disks
@@ -65,6 +72,13 @@ struct GsMachine {
 	uint32_t soundAt, voicesAt;    // how far into the line the sound is done, and clocks until the voices' next step
 	int32_t voicesLevel[2], soundSum[2];
 	uint32_t soundGot;             // clocks in soundSum
+	// The disk controller: its switches (the drives' lines are the low four), its mode, and the byte being read or written
+	uint8_t diskLines, diskSwitches, diskMode, diskActive, diskShift, diskData, diskHand, diskBits, diskWriting, diskZeros;
+	uint32_t diskOff;              // lines until it lets go of the drive
+	uint32_t diskAt, diskPart;     // how far into the line it is, and into a bit, in elevenths of a clock
+	uint32_t diskGone;             // clocks until a byte that's been read goes, 0 for not
+	uint32_t random;
+	struct GsDrive drives[2];
 	uint8_t slow[2][0x10000];      // banks $E0 and $E1
 	uint8_t waves[0x10000];
 	uint8_t ram[GS_BANKS][0x10000];
@@ -74,6 +88,7 @@ struct Apple2Gs {
 	struct GsMachine m;
 	uint8_t rom[GS_ROM_SIZE];      // banks $FC to $FF
 	uint8_t chars[GS_CHARS_SIZE];
+	struct GsDisk* disks[2];       // what's in the drives, NULL for nothing; the caller's
 	// Where the CPU reads and writes each page of banks 0 and 1, NULL for what takes more than that
 	const uint8_t* readPage[2][256];
 	uint8_t* writePage[2][256];
@@ -88,6 +103,8 @@ struct Apple2Gs {
 // Power on, with the ROMs in place
 void gsPower(struct Apple2Gs* gs);
 void gsResetKey(struct Apple2Gs* gs);
+// Puts a disk in a drive, or takes it out (NULL)
+void gsInsert(struct Apple2Gs* gs, unsigned drive, struct GsDisk* disk);
 void gsRunFrame(struct Apple2Gs* gs, const struct A2Input* input);
 size_t gsStateSize(void);
 void gsSave(const struct Apple2Gs* gs, void* out);
