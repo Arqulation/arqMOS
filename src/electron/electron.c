@@ -133,7 +133,7 @@ static void soundSync(struct Electron* m) {
 		}
 		if (m->soundCount == step) {
 			if (m->samples < ELK_MAX_SAMPLES) {
-				m->sound[m->samples++] = (int16_t) (m->soundSum * (8000 / (int32_t) step));
+				m->sound[m->samples++] = (int16_t) (m->soundSum * (5000 / (int32_t) step));
 			}
 			m->soundSum = 0;
 			m->soundCount = 0;

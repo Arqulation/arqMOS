@@ -84,6 +84,8 @@ int main(int argc, char** argv) {
 	}
 	bbcPower(&m);
 	const char* keys = argc > 4 ? argv[4] : "";
+	// The sound: 16-bit, one channel, 50 kHz
+	FILE* const pcm = getenv("BBCRUN_PCM") ? fopen(getenv("BBCRUN_PCM"), "wb") : NULL;
 	static char start[64];
 	if (getenv("BBCRUN_TAPE")) {
 		static uint8_t image[1 << 23];
@@ -120,6 +122,9 @@ int main(int argc, char** argv) {
 		}
 		for (unsigned i = 0; i < m.samples; i++) {
 			hash = (hash ^ (uint16_t) m.sound[i]) * 0x100000001B3;
+			if (pcm) {
+				fwrite(&m.sound[i], 2, 1, pcm);
+			}
 		}
 	}
 	if (m.control & 2) {

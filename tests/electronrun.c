@@ -87,6 +87,8 @@ int main(int argc, char** argv) {
 	memcpy(m.roms.banks[11], m.roms.banks[10], ELK_BANK);
 	electronPower(&m);
 	const char* keys = argc > 4 ? argv[4] : "";
+	// The sound: 16-bit, one channel, 50 kHz
+	FILE* const pcm = getenv("ELKRUN_PCM") ? fopen(getenv("ELKRUN_PCM"), "wb") : NULL;
 	static char start[64];
 	if (getenv("ELKRUN_TAPE")) {
 		static uint8_t image[1 << 23];
@@ -120,6 +122,9 @@ int main(int argc, char** argv) {
 		}
 		for (unsigned i = 0; i < m.samples; i++) {
 			hash = (hash ^ (uint16_t) m.sound[i]) * 0x100000001B3;
+			if (pcm) {
+				fwrite(&m.sound[i], 2, 1, pcm);
+			}
 		}
 	}
 	if (argc > 3 && *argv[3] && (f = fopen(argv[3], "wb"))) {
