@@ -9,7 +9,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
 
 #define M (gm->m)
 
@@ -325,6 +324,22 @@ static void machineFromCpu(struct Gamate* gm) {
 	M.stopped = c->stopped;
 }
 
+// Every game starts with the text the BIOS looks for. A cartridge of several has it again at the start of each
+// 32 KiB game; a dump that only repeats one game doesn't count.
+static bool severalGames(const uint8_t* rom, size_t size) {
+	static const char text[] = "COPYRIGHT BIT CORPORATION";
+	enum { TEXT_AT = 5, GAME = 0x8000 };
+	if (size < GAME || memcmp(rom + TEXT_AT, text, sizeof(text) - 1)) {
+		return false;
+	}
+	for (size_t at = GAME; at + GAME <= size; at += GAME) {
+		if (!memcmp(rom + at + TEXT_AT, text, sizeof(text) - 1) && memcmp(rom + at, rom, GAME)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool gmLoad(struct Gamate* gm, const uint8_t* bios, const uint8_t* rom, size_t size) {
 	gmUnload(gm);
 	if (!bios || !size || size > 0x80000) {
@@ -343,8 +358,7 @@ bool gmLoad(struct Gamate* gm, const uint8_t* bios, const uint8_t* rom, size_t s
 		gm->rom[at] = rom[at % size];
 	}
 	gm->romSize = romSize;
-	// MAME's software list: up to 32 KiB plain, the 4 in 1 by its CRC, the others banked
-	gm->type = size <= 0x8000 ? PLAIN : crc32(0, rom, (uInt) size) == 0x10e81571 ? FOUR_IN_1 : BANKED;
+	gm->type = size <= 0x8000 ? PLAIN : severalGames(rom, size) ? FOUR_IN_1 : BANKED;
 	memcpy(gm->bios, bios, GM_BIOS_SIZE);
 	gmReset(gm);
 	return true;
