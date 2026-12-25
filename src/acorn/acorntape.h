@@ -17,6 +17,7 @@ struct AcornTape {
 	uint16_t lengths[4];
 	int32_t left;                   // of the pulse playing, in the tape's clocks
 	uint32_t ahead;                 // cycles that a fast tape is ahead of a real one
+	uint32_t held;              // cycles that the tape has waited in a tone
 	struct ArqTapeAt at;
 };
 
@@ -46,7 +47,7 @@ static inline int acornPulse(struct AcornTape* t, uint32_t length) {
 // Runs the tape while its motor is on, speed times as fast as it was, and gives each bit or gap to bit().
 // unread: the machine has a byte that the program hasn't taken yet; busy: the program isn't listening for a tone now
 static inline __attribute__((always_inline)) void acornTapeRun(struct AcornTape* t, const struct ArqTape* tape, unsigned speed, unsigned cycles, bool unread, bool busy, void* machine, void (*bit)(void* machine, int bit)) {
-	enum { AHEAD_MOST = 600 * ACORN_CLOCK, HEADER_BYTES = 32 };
+	enum { AHEAD_MOST = 600 * ACORN_CLOCK, HELD_MOST = 3 * ACORN_CLOCK, HEADER_BYTES = 32 };
 	speed = speed ? speed : 1;
 	// A fast tape waits for the last byte to be read, until a real one would be there too: no byte is lost that wouldn't
 	// have been
@@ -58,7 +59,15 @@ static inline __attribute__((always_inline)) void acornTapeRun(struct AcornTape*
 		// Programs take a block's first bytes one by one, in the time that a real tape gives them, and need some of the
 		// tone before to be ready
 		bool const bytes = tape->blocks[t->at.block].kind == ARQ_TAPE_FRAMED;
-		speed = !bytes ? (busy ? 1 : (speed + 1) / 2) : t->at.byte < HEADER_BYTES ? 1 : speed;
+		// A tone waits for a program that's busy, but not for long: some never say that they listen
+		if (bytes) {
+			t->held = 0;
+		} else if (busy && t->ahead && t->held < HELD_MOST) {
+			t->held += cycles;
+			t->ahead -= t->ahead < cycles ? t->ahead : cycles;
+			return;
+		}
+		speed = !bytes ? (speed + 1) / 2 : t->at.byte < HEADER_BYTES ? 1 : speed;
 	}
 	t->left -= (int32_t) (cycles * 7 / 4 * speed);
 	t->ahead += t->ahead < AHEAD_MOST ? cycles * (speed - 1) : 0;
