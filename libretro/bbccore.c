@@ -5,6 +5,7 @@
 
 #include "bbc/bbc.h"
 #include "disks.h"
+#include "electron/electron.h"
 #include "keys.h"
 #include "options.h"
 #include "osk.h"
@@ -22,7 +23,9 @@
 
 static retro_environment_t environ_cb;
 static struct Bbc bbc;
+static struct Electron electron;
 static bool loaded, onTape;
+static bool isElectron;  // the tape's machine is an Electron
 static uint16_t colors[8];
 static uint16_t video[BBC_WIDTH * BBC_HEIGHT];
 
@@ -69,6 +72,23 @@ static const struct KeysHeld heldKeys[] = {
 	{ RETROK_UNKNOWN, -1, -1 },
 };
 
+// The Electron's keys for the BBC's: its column in the high digit and its row in the low, and what's held with it. It has
+// fewer, with more on each: the function keys are the digits' with Func, which is also Caps Lock
+enum { EK_SHIFT = 0xD3, EK_CTRL = 0xD2, EK_FUNC = 0xD1 };
+static const struct { uint8_t bbc, key, with; } electronKeys[] = {
+	{ BK_SHIFT, EK_SHIFT, 0 }, { BK_CTRL, EK_CTRL, 0 }, { BK_TAB, EK_FUNC, 0 }, { BK_CAPS, EK_FUNC, 0 }, { BK_ESCAPE, 0xD0, 0 }, { BK_RETURN, 0x12, 0 },
+	{ BK_DELETE, 0x13, 0 }, { BK_COPY, 0x01, 0 }, { BK_SPACE, 0x03, 0 }, { BK_RIGHT, 0x00, 0 }, { BK_LEFT, 0x10, 0 }, { BK_DOWN, 0x11, 0 }, { BK_UP, 0x21, 0 },
+	{ 0x17, 0x20, 0 }, { 0x48, 0x22, 0 }, { 0x57, 0x32, 0 }, { 0x68, 0x33, 0 }, { 0x67, 0x43, 0 }, { 0x66, 0x53, 0 },
+	{ 0x18, 0x10, EK_SHIFT }, { 0x47, 0x30, EK_SHIFT }, { 0x38, 0x01, EK_SHIFT }, { 0x28, 0x11, EK_SHIFT }, { 0x78, 0x00, EK_CTRL }, { 0x58, 0x01, EK_CTRL },
+	{ 0x27, 0x30, 0 }, { 0x37, 0x31, 0 }, { 0x26, 0x40, 0 }, { 0x36, 0x41, 0 }, { 0x56, 0x42, 0 }, { 0x15, 0x50, 0 }, { 0x25, 0x51, 0 }, { 0x46, 0x52, 0 },
+	{ 0x24, 0x60, 0 }, { 0x35, 0x61, 0 }, { 0x45, 0x62, 0 }, { 0x65, 0x63, 0 }, { 0x34, 0x70, 0 }, { 0x44, 0x71, 0 }, { 0x54, 0x72, 0 }, { 0x55, 0x73, 0 },
+	{ 0x13, 0x80, 0 }, { 0x23, 0x81, 0 }, { 0x53, 0x82, 0 }, { 0x64, 0x83, 0 }, { 0x12, 0x90, 0 }, { 0x33, 0x91, 0 }, { 0x43, 0x92, 0 }, { 0x63, 0x93, 0 },
+	{ 0x11, 0xA0, 0 }, { 0x22, 0xA1, 0 }, { 0x32, 0xA2, 0 }, { 0x52, 0xA3, 0 }, { 0x31, 0xB0, 0 }, { 0x21, 0xB1, 0 }, { 0x51, 0xB2, 0 }, { 0x42, 0xB3, 0 },
+	{ 0x30, 0xC0, 0 }, { 0x10, 0xC1, 0 }, { 0x41, 0xC2, 0 }, { 0x61, 0xC3, 0 },
+	{ 0x20, 0x30, EK_FUNC }, { 0x71, 0xC0, EK_FUNC }, { 0x72, 0xB0, EK_FUNC }, { 0x73, 0xA0, EK_FUNC }, { 0x14, 0x90, EK_FUNC }, { 0x74, 0x80, EK_FUNC },
+	{ 0x75, 0x70, EK_FUNC }, { 0x16, 0x60, EK_FUNC }, { 0x76, 0x50, EK_FUNC }, { 0x77, 0x40, EK_FUNC },
+};
+
 // The keyboard on the screen, laid out as the BBC's
 #define K(label, row, x, width, key) { label, row, x, width, 0, key }
 static const struct OskKey keyboardKeys[] = {
@@ -113,6 +133,7 @@ static const struct {
 };
 enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 static int buttonKeys[BUTTONS];
+_Static_assert((int) ELK_WIDTH == BBC_WIDTH && (int) ELK_HEIGHT == BBC_HEIGHT && (int) ELK_MAX_SAMPLES == BBC_MAX_SAMPLES && (int) ELK_SAMPLE_RATE == BBC_SAMPLE_RATE, "one picture and sound for both");
 static bool breakHeld;
 // Frames that Shift is still held for after power on, which starts a disk; and since the drive was last busy
 enum { BOOT_FRAMES = 60, DRIVE_STOPS = 50 };
@@ -193,7 +214,7 @@ void bbccReadOptions(void) {
 	const char* const protect = optionValue(environ_cb, "arq_mos_bbc_protect");
 	protectOption = !protect || !strcmp(protect, "auto") ? -1 : !strcmp(protect, "enabled");
 	protectDisk();
-	bbc.tapeSpeed = optionIs(environ_cb, "arq_mos_bbc_tape", "original") ? 1 : 8;
+	bbc.tapeSpeed = electron.tapeSpeed = optionIs(environ_cb, "arq_mos_bbc_tape", "original") ? 1 : 8;
 	static const struct OskPage* const pages[] = { &keyboardPage };
 	oskUse(pages, optionIs(environ_cb, "arq_mos_bbc_osk", "disabled") ? 0 : 1);
 	for (int i = 0; i < BUTTONS; i++) {
@@ -204,7 +225,30 @@ void bbccReadOptions(void) {
 
 // --- ROMs
 
+static bool electronOn(void) {
+	static const char* const sets[] = { "electron.zip", NULL };
+	static uint8_t rom[2 * ELK_BANK];
+	if (!romsRead(environ_cb, sets, "os_basic.ic2", 0xb997f9cb, rom, sizeof(rom))) {
+		struct retro_message message = { "arqMOS: the Electron needs electron.zip in the system folder", 600 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	memset(electron.roms.banks, 0xFF, sizeof(electron.roms.banks));
+	memcpy(electron.roms.banks[10], rom, ELK_BANK);
+	memcpy(electron.roms.banks[11], rom, ELK_BANK);
+	memcpy(electron.roms.os, rom + ELK_BANK, ELK_BANK);
+	memset(electron.keys, 0, sizeof(electron.keys));
+	electronPower(&electron);
+	bootFrames = 0;
+	typed = optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? TYPED_MOST : 0;
+	electronInsertTape(&electron, tapesIn());
+	return true;
+}
+
 static bool powerOn(void) {
+	if (isElectron) {
+		return electronOn();
+	}
 	static const char* const sets[] = { "bbcb.zip", "bbc_acorn8271.zip", "saa5050.zip", NULL };
 	memset(&bbc.roms, 0, sizeof(bbc.roms));
 	memset(bbc.roms.banks, 0xFF, sizeof(bbc.roms.banks));
@@ -236,7 +280,11 @@ static bool powerOn(void) {
 // --- Disks and tapes
 
 static void insertTape(struct ArqTape* tape) {
-	bbcInsertTape(&bbc, tape);
+	if (isElectron) {
+		electronInsertTape(&electron, tape);
+	} else {
+		bbcInsertTape(&bbc, tape);
+	}
 }
 
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
@@ -286,6 +334,22 @@ static void closeMedia(void) {
 	onTape = false;
 	bbc.drives.disk[0] = NULL;
 	bbc.tape = NULL;
+	electron.tape = NULL;
+	isElectron = false;
+}
+
+// The two machines' tapes look the same: a folder or a file named for the Electron tells them apart
+static bool electronTape(const char* path) {
+	const char* const machine = optionValue(environ_cb, "arq_mos_bbc_machine");
+	if (machine && strcmp(machine, "auto")) {
+		return !strcmp(machine, "electron");
+	}
+	for (const char* p = path; p && *p; p++) {
+		if (!strncasecmp(p, "electron", 8)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 bool bbccLoad(retro_environment_t environment, const struct retro_game_info* game) {
@@ -293,7 +357,9 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 	bbccUnload();
 	struct DisksGame const how = { .extensions = BBCC_DISKS, .cylinders = 80, .heads = 2, .insert = insertDisk };
 	static struct TapesGame const tapes = { .extensions = BBCC_TAPES, .others = BBCC_DISKS, .insert = insertTape };
+	isElectron = game && electronTape(game->path);
 	onTape = tapesOpen(environ_cb, game, &tapes);
+	isElectron &= onTape;
 	if (!onTape && !disksOpen(environ_cb, NULL, game, &how)) {
 		struct retro_message message = { "arqMOS: this isn't a BBC Micro disk or tape it knows", 480 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
@@ -309,7 +375,7 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 	bbccReadOptions();
 	static struct retro_memory_descriptor memory;
 	static struct retro_memory_map map = { &memory, 1 };
-	memory = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, bbc.ram, 0, 0, 0, 0, sizeof(bbc.ram), NULL };
+	memory = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, bbccRam(), 0, 0, 0, 0, sizeof(bbc.ram), NULL };
 	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 	return true;
 }
@@ -347,8 +413,8 @@ static uint16_t axis(int stick) {
 }
 
 static void typeCommand(void) {
-	char command[BBC_TAPE_COMMAND];
-	bbcTapeCommand(bbc.tape, command);
+	char command[ACORN_TAPE_COMMAND];
+	acornTapeCommand(isElectron ? electron.tape : bbc.tape, command);
 	unsigned const at = typed < TYPE_FROM ? 0 : (typed - TYPE_FROM) / TYPE_EACH;
 	if (at >= strlen(command)) {
 		typed = TYPED_MOST;
@@ -414,6 +480,18 @@ static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 	if (typed < TYPED_MOST) {
 		typeCommand();
 	}
+	if (isElectron) {
+		memset(electron.keys, 0, sizeof(electron.keys));
+		for (size_t i = 0; i < sizeof(electronKeys) / sizeof(*electronKeys); i++) {
+			if (pressed[electronKeys[i].bbc]) {
+				electron.keys[electronKeys[i].key >> 4] |= (uint8_t) (1 << (electronKeys[i].key & 15));
+				if (electronKeys[i].with) {
+					electron.keys[electronKeys[i].with >> 4] |= (uint8_t) (1 << (electronKeys[i].with & 15));
+				}
+			}
+		}
+		return;
+	}
 	memset(bbc.keys, 0, sizeof(bbc.keys));
 	for (int key = 0; key < BK_BREAK; key++) {
 		bbc.keys[key & 15] |= (uint8_t) (pressed[key] << (key >> 4));
@@ -424,20 +502,30 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 	readInput(state, keyboard);
 	// Break works as the key is let go
 	if (breakHeld && !pressed[BK_BREAK]) {
-		bbcBreak(&bbc);
+		if (isElectron) {
+			electronBreak(&electron);
+		} else {
+			bbcBreak(&bbc);
+		}
 	}
 	breakHeld = pressed[BK_BREAK];
-	bbcRunFrame(&bbc);
+	if (isElectron) {
+		electronRunFrame(&electron);
+	} else {
+		bbcRunFrame(&bbc);
+	}
+	unsigned const samples = isElectron ? electron.samples : bbc.samples;
+	const int16_t* const made = isElectron ? electron.sound : bbc.sound;
 	driveIdle = bbc.fdc.busy ? 0 : driveIdle < DRIVE_STOPS ? driveIdle + 1 : DRIVE_STOPS;
 	if (!onTape) {
 		disksFrame(driveIdle < DRIVE_STOPS);
 	}
 	static int16_t sound[BBC_MAX_SAMPLES * 2];
-	for (unsigned i = 0; i < bbc.samples; i++) {
-		sound[2 * i] = sound[2 * i + 1] = bbc.sound[i];
+	for (unsigned i = 0; i < samples; i++) {
+		sound[2 * i] = sound[2 * i + 1] = made[i];
 	}
-	if (bbc.samples) {
-		audio(sound, bbc.samples);
+	if (samples) {
+		audio(sound, samples);
 	}
 	int av = RETRO_AV_ENABLE_VIDEO;
 	bool dupe = false;
@@ -446,7 +534,7 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 		show(NULL, BBC_WIDTH, BBC_HEIGHT, BBC_WIDTH * sizeof(uint16_t));
 		return;
 	}
-	const uint8_t* const from = bbc.picture[0];
+	const uint8_t* const from = isElectron ? electron.picture[0] : bbc.picture[0];
 	for (unsigned i = 0; i < BBC_WIDTH * BBC_HEIGHT; i++) {
 		video[i] = colors[from[i] & 7];
 	}
@@ -458,13 +546,21 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 
 enum { EXTRA = OSK_STATE_SIZE + 3 };
 
+static size_t machineSize(void) {
+	return isElectron ? electronStateSize() : bbcStateSize();
+}
+
 size_t bbccStateSize(void) {
-	return bbcStateSize() + EXTRA + (onTape ? 1 : disksStateSize());
+	return machineSize() + EXTRA + (onTape ? 1 : disksStateSize());
 }
 
 bool bbccSave(void* out) {
-	uint8_t* const p = (uint8_t*) out + bbcStateSize();
-	bbcSave(&bbc, out);
+	uint8_t* const p = (uint8_t*) out + machineSize();
+	if (isElectron) {
+		electronSave(&electron, out);
+	} else {
+		bbcSave(&bbc, out);
+	}
 	oskSave(p);
 	p[OSK_STATE_SIZE] = breakHeld;
 	p[OSK_STATE_SIZE + 1] = bootFrames;
@@ -477,8 +573,9 @@ bool bbccSave(void* out) {
 }
 
 bool bbccLoadState(const void* in, size_t size) {
-	const uint8_t* const p = (const uint8_t*) in + bbcStateSize();
-	if (size < bbccStateSize() || !(onTape ? tapesLoad(p[EXTRA]) : disksLoad(p + EXTRA, disksStateSize())) || !bbcLoadState(&bbc, in, bbcStateSize())) {
+	const uint8_t* const p = (const uint8_t*) in + machineSize();
+	if (size < bbccStateSize() || !(onTape ? tapesLoad(p[EXTRA]) : disksLoad(p + EXTRA, disksStateSize())) ||
+		!(isElectron ? electronLoadState(&electron, in, machineSize()) : bbcLoadState(&bbc, in, machineSize()))) {
 		return false;
 	}
 	oskLoad(p, OSK_STATE_SIZE);
@@ -489,5 +586,5 @@ bool bbccLoadState(const void* in, size_t size) {
 }
 
 uint8_t* bbccRam(void) {
-	return bbc.ram;
+	return isElectron ? electron.ram : bbc.ram;
 }

@@ -96,8 +96,8 @@ int main(int argc, char** argv) {
 		}
 		bbcInsertTape(&m, tape);
 		m.tapeSpeed = (uint8_t) (getenv("BBCRUN_FAST") ? atoi(getenv("BBCRUN_FAST")) : 1);
-		char command[BBC_TAPE_COMMAND];
-		bbcTapeCommand(tape, command);
+		char command[ACORN_TAPE_COMMAND];
+		acornTapeCommand(tape, command);
 		snprintf(start, sizeof(start), "%s%s", command, keys);
 		if (strchr(start, '\r')) {
 			*strchr(start, '\r') = '~';
@@ -154,7 +154,7 @@ int main(int argc, char** argv) {
 			m.fdc.params[2], m.fdc.step, m.fdc.result, m.fdc.output, m.fdc.cylinder[0], m.fdc.cylinder[1]);
 	}
 	if (m.tape) {
-		printf("tape: block %u of %u, ULA %02x, 6850 %02x\n", m.serial.at.block, m.tape->count, m.serial.ula, m.serial.control);
+		printf("tape: block %u of %u, ULA %02x, 6850 %02x\n", m.serial.tape.at.block, m.tape->count, m.serial.ula, m.serial.control);
 	}
 	if (getenv("BBCRUN_RAM")) {
 		FILE* f = fopen(getenv("BBCRUN_RAM"), "wb");

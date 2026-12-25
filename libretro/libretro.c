@@ -218,6 +218,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Starts the disk as holding Shift does when the BBC Micro is turned on, or types what loads a tape's first program. "
 		"Off: it waits for a command. Applies on Restart.",
 		NULL, "media", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_bbc_machine", "BBC Micro or Electron Tapes", "Tape's Machine",
+		"The Acorn machine that a .uef tape runs on. Auto: the Electron if a folder or the file has its name in it, or else "
+		"the BBC Micro. Applies on the next load.",
+		NULL, "media", { { "auto", "Auto" }, { "bbc", "BBC Micro" }, { "electron", "Electron" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_bbc_tape", "BBC Micro Tape Speed", "BBC Tape Speed",
 		"Fast loads a cassette about eight times as quickly as a real one, which took minutes. A few games' own loaders may "
 		"need Original.",

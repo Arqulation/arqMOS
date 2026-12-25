@@ -5,12 +5,12 @@
 #define ARQ_MOS_BBC_H
 
 #define MC6845_INTERLACE 1
+#include "acorn/acorntape.h"
 #include "i8271.h"
 #include "m6502.h"
 #include "m6522.h"
 #include "mc6845.h"
 #include "sn76489.h"
-#include "tape.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -58,12 +58,9 @@ struct Bbc {
 		uint8_t line, lower, anyDoubled, frames;
 	} text;
 	struct BbcSerial {
-		// The serial ULA: its register, and the tape's pulses as bits
-		uint8_t ula, level, ones, carrier;
-		uint16_t lengths[4];
-		int32_t left;               // of the pulse playing, in the tape's clocks
-		uint32_t ahead;             // cycles that a fast tape is ahead of a real one
-		struct ArqTapeAt at;
+		// The serial ULA: its register, the 1s in a row, and the tape
+		uint8_t ula, ones, carrier;
+		struct AcornTape tape;
 		// The 6850
 		uint8_t control, data, full, lost, frame, parity, carrierSeen, statusRead;
 		uint8_t bit, wait, odd;     // the bit of a byte it's at (0 for none), and the tape's bits until the next
@@ -96,9 +93,6 @@ struct Bbc {
 void bbcPower(struct Bbc* m);
 // Puts a tape in at its start, or takes it out (NULL)
 void bbcInsertTape(struct Bbc* m, struct ArqTape* tape);
-// What to type to start a tape, by its first file
-enum { BBC_TAPE_COMMAND = 20 };
-void bbcTapeCommand(const struct ArqTape* tape, char command[BBC_TAPE_COMMAND]);
 // The Break key: the processor and the user port, but not the memory
 void bbcBreak(struct Bbc* m);
 void bbcRunFrame(struct Bbc* m);

@@ -19,7 +19,9 @@ set(CORE_SOURCES
 	src/apple2/apple2gs.c
 	src/apple2/gsdisk.c
 	src/apple2/a2disk.c
+	src/acorn/acorntape.c
 	src/bbc/bbc.c
+	src/electron/electron.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -62,6 +64,8 @@ add_executable(gsrun tests/gsrun.c)
 target_link_libraries(gsrun arq_mos m)
 add_executable(bbcrun tests/bbcrun.c)
 target_link_libraries(bbcrun arq_mos m)
+add_executable(electronrun tests/electronrun.c)
+target_link_libraries(electronrun arq_mos m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)

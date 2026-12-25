@@ -83,6 +83,10 @@ BBC Micro's, as a tape (`.uef`) is.
   with Shift held, and a tape by typing the command its first file needs (BBC Micro Auto-Start). BBC Micro Tape Speed
   loads tapes about eight times as fast as a real recorder, or as they were. Several disks or tapes are changed as the
   Apple II's are, and what's written on a disk is kept as theirs is; what's saved to tape is lost.
+- Acorn Electron tapes, with its ROMs in the system folder as MAME's set `electron.zip`. The 6502 at 2 MHz, held back
+  by the memory it shares with the picture; all seven screen modes and the sound. A `.uef` tape runs on it when the
+  tape's folder or file has Electron in its name, or as BBC Micro or Electron Tapes says; the BBC Micro's other options
+  are its too.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined
