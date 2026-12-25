@@ -59,7 +59,7 @@ static bool shadowed(const struct GsMachine* m, unsigned bank, unsigned page) {
 		return !(no & NO_TEXT1);
 	}
 	if (page >= 8 && page < 12) {
-		return !(no & NO_TEXT2);
+		return !(no & NO_TEXT2) && !gs->rom01;
 	}
 	if (page >= 0x20 && page < 0x40) {
 		return super || (!(no & NO_HIRES1) && (!bank || !(no & NO_AUX_HIRES)));
@@ -513,7 +513,7 @@ static void adbDone(void) {
 	case 0x0A: adbAnswer(&m->adbMode, 1); break;
 	case 0x0B: adbAnswer(m->adbConfig, 3); break;
 	case 0x0C: adbAnswer(out, 1); break;
-	case 0x0D: out[0] = 6; adbAnswer(out, 1); break;
+	case 0x0D: out[0] = gs->rom01 ? 5 : 6; adbAnswer(out, 1); break;
 	case 0x0E: case 0x0F: out[0] = 1; adbAnswer(out, 2); break;
 	default:
 		if (m->adbCommand >= 0xC0) {
@@ -544,6 +544,9 @@ static void adbWrite(uint8_t value) {
 		m->adbCommand = value;
 		m->adbGot = 0;
 		m->adbNeeds = value < 0x14 ? needs[value] : value >= 0x80 && value < 0xC0 ? 2 : 0;
+		if (gs->rom01 && value == 7) {
+			m->adbNeeds = 4;
+		}
 		if (m->adbNeeds) {
 			return;
 		}

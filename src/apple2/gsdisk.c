@@ -8,6 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+struct Bits {
+	uint8_t* out;
+	uint32_t at;
+};
+
 static uint32_t le(const uint8_t* p, int bytes) {
 	uint32_t value = 0;
 	while (bytes--) {
@@ -16,9 +21,48 @@ static uint32_t le(const uint8_t* p, int bytes) {
 	return value;
 }
 
+static void putBits(struct Bits* b, unsigned value, int count) {
+	while (count--) {
+		b->out[b->at >> 3] |= (uint8_t) ((value >> count & 1) << (~b->at & 7));
+		b->at++;
+	}
+}
+
+// A track kept as the time from each change of the magnetism to the next, in eighths of a us; a byte of 255 goes on into
+// the next. A bit is 16 of them, and what's left over from one goes to the next in part, as the disk's speed wavers.
+static bool fluxTrack(struct GsTrack* track, const uint8_t* times, size_t size) {
+	uint32_t total = 0;
+	for (size_t i = 0; i < size; i++) {
+		total += times[i];
+	}
+	struct Bits b = { calloc(1, total / 64 + 16), 0 };
+	if (!b.out) {
+		return false;
+	}
+	uint32_t const room = (total / 64 + 16) * 8;
+	int time = 0;
+	for (size_t i = 0; i < size; i++) {
+		time += times[i];
+		if (times[i] == 255) {
+			continue;
+		}
+		int const bits = time < 24 ? 1 : (time + 8) / 16;
+		if (b.at + (uint32_t) bits > room) {
+			break;
+		}
+		b.at += (uint32_t) bits - 1;
+		putBits(&b, 1, 1);
+		time = (time - bits * 16) / 2;
+	}
+	track->bits = b.out;
+	track->count = b.at;
+	return true;
+}
+
 static bool wozTracks(struct GsDisk* disk, const uint8_t* data, size_t size) {
 	const uint8_t* info = NULL;
 	const uint8_t* map = NULL;
+	const uint8_t* flux = NULL;
 	const uint8_t* tracks = NULL;
 	for (size_t at = 12; at + 8 <= size;) {
 		size_t const length = le(data + at + 4, 4);
@@ -30,6 +74,8 @@ static bool wozTracks(struct GsDisk* disk, const uint8_t* data, size_t size) {
 			info = body;
 		} else if (!memcmp(data + at, "TMAP", 4) && length >= GS_TRACKS) {
 			map = body;
+		} else if (!memcmp(data + at, "FLUX", 4) && length >= GS_TRACKS) {
+			flux = body;
 		} else if (!memcmp(data + at, "TRKS", 4) && length >= GS_TRACKS * 8) {
 			tracks = body;
 		}
@@ -42,12 +88,21 @@ static bool wozTracks(struct GsDisk* disk, const uint8_t* data, size_t size) {
 	disk->twoSides = info[37] != 1;
 	bool any = false;
 	for (unsigned t = 0; t < GS_TRACKS; t++) {
-		if (map[t] >= GS_TRACKS) {
+		bool const timed = flux && flux[t] < GS_TRACKS;
+		uint8_t const which = timed ? flux[t] : map[t];
+		if (which >= GS_TRACKS) {
 			continue;
 		}
-		const uint8_t* const entry = tracks + map[t] * 8;
+		const uint8_t* const entry = tracks + which * 8;
 		size_t const from = le(entry, 2) * (size_t) 512, count = le(entry + 4, 4);
-		if (!count || from >= size || count > (size - from) * 8) {
+		if (!count || from >= size || count > (size - from) * (timed ? 1 : 8)) {
+			continue;
+		}
+		if (timed) {
+			if (!fluxTrack(&disk->tracks[t], data + from, count)) {
+				return false;
+			}
+			any = true;
 			continue;
 		}
 		disk->tracks[t].bits = malloc((count + 7) / 8);
@@ -59,18 +114,6 @@ static bool wozTracks(struct GsDisk* disk, const uint8_t* data, size_t size) {
 		any = true;
 	}
 	return any;
-}
-
-struct Bits {
-	uint8_t* out;
-	uint32_t at;
-};
-
-static void putBits(struct Bits* b, unsigned value, int count) {
-	while (count--) {
-		b->out[b->at >> 3] |= (uint8_t) ((value >> count & 1) << (~b->at & 7));
-		b->at++;
-	}
 }
 
 static void putSync(struct Bits* b, int count) {

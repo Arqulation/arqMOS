@@ -28,11 +28,18 @@ int main(int argc, char** argv) {
 	}
 	static struct Apple2Gs gs;
 	static uint8_t last[0x20000];
-	bool ok = readInto(argv[1], "341-0728", gs.rom, 0x20000) == 0x20000;
-	ok &= readInto(argv[1], "341-0748", last, 0x20000) == 0x20000;
-	// This one's halves are the other way round
-	memcpy(gs.rom + 0x30000, last, 0x10000);
-	memcpy(gs.rom + 0x20000, last + 0x10000, 0x10000);
+	bool ok = true;
+	gs.rom01 = getenv("GSRUN_ROM01");
+	if (gs.rom01) {
+		memset(gs.rom, 0xFF, 0x20000);
+		ok = readInto(argv[1], "342-0077-b", gs.rom + 0x20000, 0x20000) == 0x20000;
+	} else {
+		ok = readInto(argv[1], "341-0728", gs.rom, 0x20000) == 0x20000;
+		ok &= readInto(argv[1], "341-0748", last, 0x20000) == 0x20000;
+		// This one's halves are the other way round
+		memcpy(gs.rom + 0x30000, last, 0x10000);
+		memcpy(gs.rom + 0x20000, last + 0x10000, 0x10000);
+	}
 	ok &= readInto(argv[1], "342-0265-a.chr", gs.chars, GS_CHARS_SIZE) == GS_CHARS_SIZE;
 	if (!ok) {
 		fprintf(stderr, "ROMs missing from %s\n", argv[1]);

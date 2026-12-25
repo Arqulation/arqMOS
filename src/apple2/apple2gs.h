@@ -87,6 +87,7 @@ struct GsMachine {
 struct Apple2Gs {
 	struct GsMachine m;
 	uint8_t rom[GS_ROM_SIZE];      // banks $FC to $FF
+	bool rom01;                    // the earlier machine, whose ROM is only $FE and $FF ($FF in the rest)
 	uint8_t chars[GS_CHARS_SIZE];
 	struct GsDisk* disks[2];       // what's in the drives, NULL for nothing; the caller's
 	// Where the CPU reads and writes each page of banks 0 and 1, NULL for what takes more than that
