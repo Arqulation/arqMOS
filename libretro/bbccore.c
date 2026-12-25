@@ -287,6 +287,15 @@ static void insertTape(struct ArqTape* tape) {
 	}
 }
 
+static struct ArqDisk* openAcorn(const uint8_t* data, size_t size, const char* name) {
+	(void) name;
+	return arqDiskOpenAcorn(data, size);
+}
+
+static const struct DisksKind acorns = {
+	openAcorn, arqDiskClose, arqDiskChanged, arqDiskChangesSize, arqDiskChangesMost, arqDiskChangesSave, arqDiskChangesLoad,
+};
+
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
 	(void) side;
 	bbc.drives.disk[0] = disk;
@@ -355,7 +364,7 @@ static bool electronTape(const char* path) {
 bool bbccLoad(retro_environment_t environment, const struct retro_game_info* game) {
 	environ_cb = environment;
 	bbccUnload();
-	struct DisksGame const how = { .extensions = BBCC_DISKS, .cylinders = 80, .heads = 2, .insert = insertDisk };
+	struct DisksGame const how = { .extensions = BBCC_DISKS, .cylinders = 80, .heads = 2, .insert = insertDisk, .kind = &acorns };
 	static struct TapesGame const tapes = { .extensions = BBCC_TAPES, .others = BBCC_DISKS, .insert = insertTape };
 	isElectron = game && electronTape(game->path);
 	onTape = tapesOpen(environ_cb, game, &tapes);

@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
 		static uint8_t image[1 << 20];
 		FILE* f = fopen(getenv("BBCRUN_DISK"), "rb");
 		size_t const size = f ? fread(image, 1, sizeof(image), f) : 0;
-		m.drives.disk[0] = arqDiskOpen(image, size);
+		m.drives.disk[0] = arqDiskOpenAcorn(image, size);
 		m.drives.protect[0] = m.drives.disk[0] && arqDiskKind(m.drives.disk[0]) == ARQ_DISK_FSD;  // originals have no notch
 		if (!m.drives.disk[0] || !readInto(argv[1], getenv("BBCRUN_DFS") ? getenv("BBCRUN_DFS") : "dnfs120.rom", m.roms.banks[0], BBC_BANK)) {
 			fprintf(stderr, "no disk or no DFS\n");
