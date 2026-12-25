@@ -22,7 +22,7 @@ moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and s
 The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's; a `.bin` is the
 Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is; and a disk
 (`.dsk`, `.do`, `.po`, `.nib`, `.woz` or `.2mg`) is the Apple II's, or (`.ssd`, `.dsd` or `.fsd`) the
-BBC Micro's.
+BBC Micro's, as a tape (`.uef`) is.
 
 - Watara Supervision games (`.sv`, or `.ws`): its 65C02, 160x160 four-shade LCD, two square channels,
   noise, sample DMA, video DMA and timer, ported from MAME's driver, and cartridges up to 512 KB. A
@@ -76,11 +76,13 @@ BBC Micro's.
   bit by bit, so copy-protected disks work from a `.woz`. The second disk of a playlist, archive or set starts in
   drive 2: a game with no system of its own can be second after a system disk. The frontend's disk control changes
   drive 1, and choosing the disk that's in drive 2 swaps them. The Control Panel's settings are the game's save file.
-- BBC Micro disks, on a Model B with 32 KB, with its ROMs in the system folder as MAME's sets: `bbcb.zip`,
+- BBC Micro disks and tapes, on a Model B with 32 KB, with its ROMs in the system folder as MAME's sets: `bbcb.zip`,
   `bbc_acorn8271.zip` and `saa5050.zip`. The 6502 at 2 MHz, slowed for the parts on its 1 MHz bus; every screen mode,
   with teletext and pictures that change mode partway down; the sound chip's three tones and noise; two joysticks; and
   the Intel 8271 reading the disk's own cells, so copy-protected disks work from an `.fsd`. A disk starts by itself, as
-  with Shift held (BBC Micro Disk Auto-Start). Several disks and what's written on them are kept as the Apple II's are.
+  with Shift held, and a tape by typing the command its first file needs (BBC Micro Auto-Start). BBC Micro Tape Speed
+  loads tapes about eight times as fast as a real recorder, or as they were. Several disks or tapes are changed as the
+  Apple II's are, and what's written on a disk is kept as theirs is; what's saved to tape is lost.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined
@@ -145,7 +147,8 @@ for `arq_nes_`.
 | | Switch Controller Combo | Start + L2 + R2, L + R + A + B, L3 + R3, Start + L3, Start + R3, Off |
 | | Show Player Numbers | On, Off |
 | Media and Saves | Multicart Game (restarts the console) | Game 1 to Game 8 |
-| | BBC Micro Disk Auto-Start (applies on Restart) | On, Off |
+| | BBC Micro Auto-Start (applies on Restart) | On, Off |
+| | BBC Micro Tape Speed | Fast, Original |
 | | BBC Micro Disk Write Protection (Auto protects an original, an `.fsd`) | Auto, On, Off |
 | Advanced | Channel Selection | Off, On (shows a switch for each channel) |
 
@@ -216,7 +219,7 @@ at the top of `tests/coretest.c`.
   them at full speed.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
   tape), and the VDP's colours are the TMS9918A's for both regions.
-- BBC Micro: no cassettes, second drive, add-on ROMs or mouse, and no BBC Master or its programs.
+- BBC Micro: no saving to tape, second drive, add-on ROMs or mouse, and no BBC Master or its programs.
 
 ## Credits
 

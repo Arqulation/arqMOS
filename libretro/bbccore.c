@@ -9,6 +9,7 @@
 #include "options.h"
 #include "osk.h"
 #include "roms.h"
+#include "tapes.h"
 
 #include <file/archive_file.h>
 #include <file/file_path.h>
@@ -21,7 +22,7 @@
 
 static retro_environment_t environ_cb;
 static struct Bbc bbc;
-static bool loaded;
+static bool loaded, onTape;
 static uint16_t colors[8];
 static uint16_t video[BBC_WIDTH * BBC_HEIGHT];
 
@@ -116,6 +117,9 @@ static bool breakHeld;
 // Frames that Shift is still held for after power on, which starts a disk; and since the drive was last busy
 enum { BOOT_FRAMES = 60, DRIVE_STOPS = 50 };
 static uint8_t bootFrames;
+// A tape's command is typed instead: a key goes down every eighth frame, from this one on. typed counts the frames
+enum { TYPE_FROM = 60, TYPE_EACH = 8, TYPED_MOST = 200 };
+static uint8_t typed;
 static unsigned driveIdle;
 static int protectOption;  // -1 for by the disk
 
@@ -189,6 +193,7 @@ void bbccReadOptions(void) {
 	const char* const protect = optionValue(environ_cb, "arq_mos_bbc_protect");
 	protectOption = !protect || !strcmp(protect, "auto") ? -1 : !strcmp(protect, "enabled");
 	protectDisk();
+	bbc.tapeSpeed = optionIs(environ_cb, "arq_mos_bbc_tape", "original") ? 1 : 8;
 	static const struct OskPage* const pages[] = { &keyboardPage };
 	oskUse(pages, optionIs(environ_cb, "arq_mos_bbc_osk", "disabled") ? 0 : 1);
 	for (int i = 0; i < BUTTONS; i++) {
@@ -208,23 +213,31 @@ static bool powerOn(void) {
 	bool good = romsRead(environ_cb, sets, "os12.rom", 0x3c14fc70, bbc.roms.os, BBC_BANK) &&
 		romsRead(environ_cb, sets, "basic2.rom", 0x79434781, bbc.roms.banks[15], BBC_BANK) &&
 		romsRead(environ_cb, sets, "saa5050", 0x201490f3, bbc.roms.font, BBC_FONT_SIZE);
-	good = good && (later ? romsRead(environ_cb, sets, "dnfs120.rom", 0x8ccd2157, filing, BBC_BANK) :
-		romsRead(environ_cb, sets, "dfs090.rom", 0x3ce609cf, filing, BBC_BANK / 2));
+	// A tape's games have the memory that the disk's ROM would take
+	good = good && (onTape || (later ? romsRead(environ_cb, sets, "dnfs120.rom", 0x8ccd2157, filing, BBC_BANK) :
+		romsRead(environ_cb, sets, "dfs090.rom", 0x3ce609cf, filing, BBC_BANK / 2)));
 	if (!good) {
 		struct retro_message message = { "arqMOS: the BBC Micro needs bbcb.zip, bbc_acorn8271.zip and saa5050.zip in the system folder", 600 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
-	if (!later) {
+	if (!later && !onTape) {
 		memcpy(filing + BBC_BANK / 2, filing, BBC_BANK / 2);  // an 8 KiB ROM is there twice
 	}
 	memset(bbc.keys, 0, sizeof(bbc.keys));
 	bbcPower(&bbc);
-	bootFrames = optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? 0 : BOOT_FRAMES;
+	bool const starts = !optionIs(environ_cb, "arq_mos_bbc_boot", "disabled");
+	bootFrames = starts && !onTape ? BOOT_FRAMES : 0;
+	typed = starts && onTape ? 0 : TYPED_MOST;
+	bbcInsertTape(&bbc, onTape ? tapesIn() : NULL);
 	return true;
 }
 
-// --- Disks
+// --- Disks and tapes
+
+static void insertTape(struct ArqTape* tape) {
+	bbcInsertTape(&bbc, tape);
+}
 
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
 	(void) side;
@@ -233,7 +246,7 @@ static void insertDisk(struct ArqDisk* disk, unsigned side) {
 	i8271Changed(&bbc.fdc);
 }
 
-bool bbccIsDisk(const char* path) {
+bool bbccIsOurs(const char* path) {
 	const char* const end = path ? strrchr(path, '.') : NULL;
 	if (end && !strcasecmp(end, ".m3u")) {
 		// The first line that isn't a comment
@@ -243,7 +256,7 @@ bool bbccIsDisk(const char* path) {
 		while (f && fgets(line, sizeof(line), f)) {
 			line[strcspn(line, "\r\n")] = 0;
 			if (line[0] && line[0] != '#') {
-				ours = disksIs(line, BBCC_DISKS);
+				ours = disksIs(line, BBCC_DISKS "|" BBCC_TAPES);
 				break;
 			}
 		}
@@ -252,29 +265,42 @@ bool bbccIsDisk(const char* path) {
 		}
 		return ours;
 	}
-	if (disksIs(path, BBCC_DISKS)) {
+	if (disksIs(path, BBCC_DISKS "|" BBCC_TAPES)) {
 		return true;
 	}
 	if (!path || strchr(path, '#') || !path_is_compressed_file(path)) {
 		return false;
 	}
-	struct string_list* const list = file_archive_get_file_list(path, BBCC_DISKS);
+	struct string_list* const list = file_archive_get_file_list(path, BBCC_DISKS "|" BBCC_TAPES);
 	bool const any = list && list->size;
 	string_list_free(list);
 	return any;
+}
+
+static void closeMedia(void) {
+	if (onTape) {
+		tapesClose();
+	} else {
+		disksClose();
+	}
+	onTape = false;
+	bbc.drives.disk[0] = NULL;
+	bbc.tape = NULL;
 }
 
 bool bbccLoad(retro_environment_t environment, const struct retro_game_info* game) {
 	environ_cb = environment;
 	bbccUnload();
 	struct DisksGame const how = { .extensions = BBCC_DISKS, .cylinders = 80, .heads = 2, .insert = insertDisk };
-	if (!disksOpen(environ_cb, NULL, game, &how)) {
-		struct retro_message message = { "arqMOS: this isn't a BBC Micro disk image it knows", 480 };
+	static struct TapesGame const tapes = { .extensions = BBCC_TAPES, .others = BBCC_DISKS, .insert = insertTape };
+	onTape = tapesOpen(environ_cb, game, &tapes);
+	if (!onTape && !disksOpen(environ_cb, NULL, game, &how)) {
+		struct retro_message message = { "arqMOS: this isn't a BBC Micro disk or tape it knows", 480 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
 	if (!powerOn()) {
-		disksClose();
+		closeMedia();
 		return false;
 	}
 	loaded = true;
@@ -290,10 +316,9 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 
 void bbccUnload(void) {
 	if (loaded) {
-		disksClose();
+		closeMedia();
 		oskUse(NULL, 0);
 	}
-	bbc.drives.disk[0] = NULL;
 	loaded = false;
 }
 
@@ -321,9 +346,36 @@ static uint16_t axis(int stick) {
 	return (uint16_t) (value < 0 ? 0 : value > 0xFFFF ? 0xFFFF : value);
 }
 
-static void readInput(retro_input_state_t state, retro_input_state_t typed) {
+static void typeCommand(void) {
+	char command[BBC_TAPE_COMMAND];
+	bbcTapeCommand(bbc.tape, command);
+	unsigned const at = typed < TYPE_FROM ? 0 : (typed - TYPE_FROM) / TYPE_EACH;
+	if (at >= strlen(command)) {
+		typed = TYPED_MOST;
+		return;
+	}
+	if (typed >= TYPE_FROM && (typed - TYPE_FROM) % TYPE_EACH < TYPE_EACH / 2) {
+		static const struct { char what; uint8_t key, shift; } typing[] = {
+			{ '.', 0x67, 0 }, { '"', 0x31, 1 }, { '\r', BK_RETURN, 0 }, { '*', 0x48, 1 }, { 'A', 0x41, 0 }, { 'B', 0x64, 0 }, { 'C', 0x52, 0 },
+			{ 'D', 0x32, 0 }, { 'E', 0x22, 0 }, { 'F', 0x43, 0 }, { 'G', 0x53, 0 }, { 'H', 0x54, 0 }, { 'I', 0x25, 0 }, { 'J', 0x45, 0 },
+			{ 'K', 0x46, 0 }, { 'L', 0x56, 0 }, { 'M', 0x65, 0 }, { 'N', 0x55, 0 }, { 'O', 0x36, 0 }, { 'P', 0x37, 0 }, { 'Q', 0x10, 0 },
+			{ 'R', 0x33, 0 }, { 'S', 0x51, 0 }, { 'T', 0x23, 0 }, { 'U', 0x35, 0 }, { 'V', 0x63, 0 }, { 'W', 0x21, 0 }, { 'X', 0x42, 0 },
+			{ 'Y', 0x44, 0 }, { 'Z', 0x61, 0 }, { '0', 0x27, 0 }, { '1', 0x30, 0 }, { '2', 0x31, 0 }, { '3', 0x11, 0 }, { '4', 0x12, 0 },
+			{ '5', 0x13, 0 }, { '6', 0x34, 0 }, { '7', 0x24, 0 }, { '8', 0x15, 0 }, { '9', 0x26, 0 },
+		};
+		for (size_t i = 0; i < sizeof(typing) / sizeof(*typing); i++) {
+			if (typing[i].what == command[at]) {
+				pressed[typing[i].key] = true;
+				pressed[BK_SHIFT] |= typing[i].shift;
+			}
+		}
+	}
+	typed++;
+}
+
+static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 	memset(pressed, 0, sizeof(pressed));
-	keysRead(typed, heldKeys, press);
+	keysRead(keyboard, heldKeys, press);
 	bool pad[16];
 	for (unsigned id = 0; id < 16; id++) {
 		pad[id] = state(0, RETRO_DEVICE_JOYPAD, 0, id) != 0;
@@ -359,14 +411,17 @@ static void readInput(retro_input_state_t state, retro_input_state_t typed) {
 		bootFrames--;
 		pressed[BK_SHIFT] = true;
 	}
+	if (typed < TYPED_MOST) {
+		typeCommand();
+	}
 	memset(bbc.keys, 0, sizeof(bbc.keys));
 	for (int key = 0; key < BK_BREAK; key++) {
 		bbc.keys[key & 15] |= (uint8_t) (pressed[key] << (key >> 4));
 	}
 }
 
-void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_input_state_t state, retro_input_state_t typed) {
-	readInput(state, typed);
+void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_input_state_t state, retro_input_state_t keyboard) {
+	readInput(state, keyboard);
 	// Break works as the key is let go
 	if (breakHeld && !pressed[BK_BREAK]) {
 		bbcBreak(&bbc);
@@ -374,7 +429,9 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 	breakHeld = pressed[BK_BREAK];
 	bbcRunFrame(&bbc);
 	driveIdle = bbc.fdc.busy ? 0 : driveIdle < DRIVE_STOPS ? driveIdle + 1 : DRIVE_STOPS;
-	disksFrame(driveIdle < DRIVE_STOPS);
+	if (!onTape) {
+		disksFrame(driveIdle < DRIVE_STOPS);
+	}
 	static int16_t sound[BBC_MAX_SAMPLES * 2];
 	for (unsigned i = 0; i < bbc.samples; i++) {
 		sound[2 * i] = sound[2 * i + 1] = bbc.sound[i];
@@ -397,12 +454,12 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 	show(video, BBC_WIDTH, BBC_HEIGHT, BBC_WIDTH * sizeof(uint16_t));
 }
 
-// --- States: the machine, the on-screen keyboard, Break and the start's Shift, and the disks
+// --- States: the machine, the on-screen keyboard, Break, what starts a disk or a tape, and the disks or the tape that's in
 
-enum { EXTRA = OSK_STATE_SIZE + 2 };
+enum { EXTRA = OSK_STATE_SIZE + 3 };
 
 size_t bbccStateSize(void) {
-	return bbcStateSize() + EXTRA + disksStateSize();
+	return bbcStateSize() + EXTRA + (onTape ? 1 : disksStateSize());
 }
 
 bool bbccSave(void* out) {
@@ -411,17 +468,23 @@ bool bbccSave(void* out) {
 	oskSave(p);
 	p[OSK_STATE_SIZE] = breakHeld;
 	p[OSK_STATE_SIZE + 1] = bootFrames;
+	p[OSK_STATE_SIZE + 2] = typed;
+	if (onTape) {
+		p[EXTRA] = tapesSave();
+		return true;
+	}
 	return disksSave(p + EXTRA);
 }
 
 bool bbccLoadState(const void* in, size_t size) {
 	const uint8_t* const p = (const uint8_t*) in + bbcStateSize();
-	if (size < bbccStateSize() || !disksLoad(p + EXTRA, disksStateSize()) || !bbcLoadState(&bbc, in, bbcStateSize())) {
+	if (size < bbccStateSize() || !(onTape ? tapesLoad(p[EXTRA]) : disksLoad(p + EXTRA, disksStateSize())) || !bbcLoadState(&bbc, in, bbcStateSize())) {
 		return false;
 	}
 	oskLoad(p, OSK_STATE_SIZE);
 	breakHeld = p[OSK_STATE_SIZE] != 0;
 	bootFrames = p[OSK_STATE_SIZE + 1] < BOOT_FRAMES ? p[OSK_STATE_SIZE + 1] : BOOT_FRAMES;
+	typed = p[OSK_STATE_SIZE + 2] < TYPED_MOST ? p[OSK_STATE_SIZE + 2] : TYPED_MOST;
 	return true;
 }
 

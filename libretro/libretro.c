@@ -214,9 +214,14 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"restarts the console.",
 		NULL, "media", { { "1", "Game 1" }, { "2", "Game 2" }, { "3", "Game 3" }, { "4", "Game 4" }, { "5", "Game 5" },
 		{ "6", "Game 6" }, { "7", "Game 7" }, { "8", "Game 8" }, { NULL, NULL } }, "1" },
-	{ "arq_mos_bbc_boot", "BBC Micro Disk Auto-Start", "BBC Disk Auto-Start",
-		"Starts the disk as holding Shift does when the BBC Micro is turned on. Off: it waits for a command. Applies on Restart.",
+	{ "arq_mos_bbc_boot", "BBC Micro Auto-Start", "BBC Auto-Start",
+		"Starts the disk as holding Shift does when the BBC Micro is turned on, or types what loads a tape's first program. "
+		"Off: it waits for a command. Applies on Restart.",
 		NULL, "media", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_bbc_tape", "BBC Micro Tape Speed", "BBC Tape Speed",
+		"Fast loads a cassette about eight times as quickly as a real one, which took minutes. A few games' own loaders may "
+		"need Original.",
+		NULL, "media", { { "fast", "Fast" }, { "original", "Original" }, { NULL, NULL } }, "fast" },
 	{ "arq_mos_bbc_protect", "BBC Micro Disk Write Protection", "BBC Disk Write Protection",
 		"Auto: an original disk (.fsd) can't be written to, which a few games check. What's written goes to the save "
 		"folder, never to the disk's own file.",
@@ -247,7 +252,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "input", "Input", "Turbo, the D-pad and the on-screen keyboards." },
 	{ "input_keys", "Input: Keys", "The computers' keys that controller 1's buttons press." },
 	{ "link", "Link", "Two Gamates on a link cable: Link Mode, its timing, and the two screens." },
-	{ "media", "Media and Saves", "A Supervision multicart's game, and the BBC Micro's disks." },
+	{ "media", "Media and Saves", "A Supervision multicart's game, and the BBC Micro's disks and tapes." },
 	{ "advanced", "Advanced", "Switches to mute sound channels, for ripping music." },
 	{ NULL, NULL, NULL },
 };
@@ -1614,9 +1619,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
 		return false;
 	}
-	bool const bbcDisk = bbccIsDisk(contentPath);
-	if (bbcDisk || a2cIsDisk(contentPath)) {
-		if (!(bbcDisk ? bbccLoad : a2cLoad)(environ_cb, game)) {
+	bool const bbcGame = bbccIsOurs(contentPath);
+	if (bbcGame || a2cIsDisk(contentPath)) {
+		if (!(bbcGame ? bbccLoad : a2cLoad)(environ_cb, game)) {
 			return false;
 		}
 		askForKeyboard();
@@ -1649,7 +1654,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 		return loadGamate(data, size);
 	}
-	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz, a BBC Micro disk a .ssd, .dsd or .fsd", 360 };
+	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz, a BBC Micro disk or tape a .ssd, .dsd, .fsd or .uef", 360 };
 	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 	return false;
 }

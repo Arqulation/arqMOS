@@ -1,6 +1,6 @@
 display_name = "Watara Supervision / Bit Corporation Gamate / VTech CreatiVision / Apple II / Apple IIGS (arqMOS)"
 authors = "Magnominus"
-supported_extensions = "sv|ws|bin|rom|dsk|do|po|nib|woz|2mg|ssd|dsd|fsd|m3u"
+supported_extensions = "sv|ws|bin|rom|dsk|do|po|nib|woz|2mg|ssd|dsd|fsd|uef|m3u"
 corename = "arqMOS"
 manufacturer = "Watara / Bit Corporation / VTech / Apple"
 categories = "Emulator"

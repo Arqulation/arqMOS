@@ -10,6 +10,7 @@
 // bbcrun <folder of ROMs> <frames> [picture.ppm] [keys]: runs a BBC Micro headless, and prints Mode 7's screen, where it
 // stopped and a hash of every frame and its sound. keys are typed from frame 100 on, one each eight frames (~ is Return,
 // ^ waits). The ROMs are os12.rom, basic2.rom and saa5050. BBCRUN_ROM=file puts one more in slot 14.
+// BBCRUN_TAPE=file puts a cassette in and types what starts it, and BBCRUN_FAST=n runs it n times as fast.
 // BBCRUN_DISK=file puts a disk in drive 0, with dnfs120.rom in slot 0; BBCRUN_BOOT=1 holds Shift to start it.
 
 static bool readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
@@ -83,6 +84,26 @@ int main(int argc, char** argv) {
 	}
 	bbcPower(&m);
 	const char* keys = argc > 4 ? argv[4] : "";
+	static char start[64];
+	if (getenv("BBCRUN_TAPE")) {
+		static uint8_t image[1 << 23];
+		FILE* f = fopen(getenv("BBCRUN_TAPE"), "rb");
+		size_t const size = f ? fread(image, 1, sizeof(image), f) : 0;
+		struct ArqTape* const tape = arqTapeOpen(image, size);
+		if (!tape) {
+			fprintf(stderr, "no tape\n");
+			return 2;
+		}
+		bbcInsertTape(&m, tape);
+		m.tapeSpeed = (uint8_t) (getenv("BBCRUN_FAST") ? atoi(getenv("BBCRUN_FAST")) : 1);
+		char command[BBC_TAPE_COMMAND];
+		bbcTapeCommand(tape, command);
+		snprintf(start, sizeof(start), "%s%s", command, keys);
+		if (strchr(start, '\r')) {
+			*strchr(start, '\r') = '~';
+		}
+		keys = start;
+	}
 	size_t const typed = strlen(keys);
 	uint64_t hash = 0xCBF29CE484222325, samples = 0;
 	int const frames = atoi(argv[2]);
@@ -131,6 +152,9 @@ int main(int argc, char** argv) {
 	if (getenv("BBCRUN_DISK")) {
 		printf("8271: command %02x (%02x %02x %02x) step %u result %02x, output %02x, tracks %u %u\n", m.fdc.command, m.fdc.params[0], m.fdc.params[1],
 			m.fdc.params[2], m.fdc.step, m.fdc.result, m.fdc.output, m.fdc.cylinder[0], m.fdc.cylinder[1]);
+	}
+	if (m.tape) {
+		printf("tape: block %u of %u, ULA %02x, 6850 %02x\n", m.serial.at.block, m.tape->count, m.serial.ula, m.serial.control);
 	}
 	if (getenv("BBCRUN_RAM")) {
 		FILE* f = fopen(getenv("BBCRUN_RAM"), "wb");

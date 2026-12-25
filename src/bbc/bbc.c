@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "bbc.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static uint8_t bbcRead(struct Bbc* m, uint16_t a);
@@ -56,10 +57,18 @@ static void viaSync(struct Bbc* m) {
 	m->viaSpan = m->viaDue = 1;
 }
 
+static bool serialIrq(const struct BbcSerial* s) {
+	return (s->control & 0x80 && (s->full || s->lost || s->carrierSeen)) || ((s->control & 0x60) == 0x20 && !s->sending);
+}
+
+static void interrupts(struct Bbc* m) {
+	m->cpu.irq = bbcSystemIrq(&m->system) | bbcUserIrq(&m->user) << 1 | serialIrq(&m->serial) << 2;
+}
+
 static void viaPlan(struct Bbc* m) {
 	int const a = bbcSystemNextEvent(&m->system), b = bbcUserNextEvent(&m->user);
 	m->viaSpan = m->viaDue = a < b ? a < 0x10000 ? a : 0x10000 : b < 0x10000 ? b : 0x10000;
-	m->cpu.irq = bbcSystemIrq(&m->system) | bbcUserIrq(&m->user) << 1;
+	interrupts(m);
 }
 
 static void soundSync(struct Bbc* m);
@@ -337,6 +346,234 @@ static void soundSync(struct Bbc* m) {
 	}
 }
 
+// The cassette: each pulse's length tells the ULA whether it's part of a 0, a wave of 1200 Hz, or of a 1, two of 2400;
+// and the 6850 makes bytes of the bits
+
+enum { ULA_MOTOR = 0x80, ULA_RS423 = 0x40 };
+// A slow wave's two pulses, or a fast pair's four, are 2917 clocks: the least for a 0 and the most for a 1; the longest
+// pulse there is on a tape; and the 1s that make a carrier tone
+enum { ZERO_LEAST = 2500, ONE_MOST = 3320, PULSE_MOST = 2200, CARRIER_ONES = 100 };
+enum { AHEAD_MOST = 600 * BBC_CLOCK, HEADER_BYTES = 32 };
+
+static void serialBit(struct Bbc* m, unsigned bit) {
+	struct BbcSerial* const s = &m->serial;
+	// (Each bit of the tape's is 16 of the 6850's clocks)
+	unsigned const slowed = (s->control & 3) == 2 ? 4 : 1, format = s->control >> 2 & 7;
+	if ((s->control & 3) == 3) {
+		s->bit = 0;
+		return;
+	}
+	if (!s->bit) {
+		if (!bit) {
+			s->bit = 1;
+			s->wait = slowed == 1 ? 1 : slowed + slowed / 2;
+			s->shift = s->odd = 0;
+		}
+		return;
+	}
+	if (--s->wait) {
+		return;
+	}
+	s->wait = (uint8_t) slowed;
+	unsigned const bits = format < 4 ? 7 : 8, at = s->bit++ - 1u;
+	bool const parity = format < 4 || format > 5;
+	if (at < bits) {
+		s->shift |= (uint16_t) (bit << at);
+		s->odd ^= bit;
+	} else if (parity && at == bits) {
+		s->odd ^= bit;
+	} else {
+		s->bit = 0;
+		if (s->full) {
+			s->lost = 1;
+		} else {
+			s->data = (uint8_t) s->shift;
+			s->full = 1;
+			s->frame = !bit;
+			s->parity = parity && s->odd != (format & 1);
+		}
+		interrupts(m);
+	}
+}
+
+static void tapePulse(struct Bbc* m, uint32_t length) {
+	struct BbcSerial* const s = &m->serial;
+	uint16_t* const l = s->lengths;
+	if (length > PULSE_MOST) {
+		s->ones = s->carrier = 0;
+		memset(l, 0, sizeof(s->lengths));
+		return;
+	}
+	l[3] = l[2], l[2] = l[1], l[1] = l[0], l[0] = (uint16_t) length;
+	bool const zero = l[1] && l[0] + l[1] >= ZERO_LEAST;
+	// (On a fast tape three of a 1's pulses and one of a 0's are no longer than a slow tape's 1)
+	if (!zero && !(l[3] && l[0] + l[1] + l[2] + l[3] <= ONE_MOST && 2u * l[0] < 0u + l[1] + l[2] + l[3])) {
+		return;
+	}
+	memset(l, 0, sizeof(s->lengths));
+	if (zero) {
+		s->ones = s->carrier = 0;
+	} else if (s->ones < CARRIER_ONES && ++s->ones == CARRIER_ONES) {
+		s->carrier = 1;
+		s->carrierSeen = 1;
+		interrupts(m);
+	}
+	serialBit(m, !zero);
+}
+
+static void serialRun(struct Bbc* m, unsigned cycles) {
+	struct BbcSerial* const s = &m->serial;
+	if (s->sending) {
+		s->sending = s->sending > cycles ? s->sending - cycles : 0;
+		if (!s->sending) {
+			interrupts(m);
+		}
+	}
+	if (!m->tape || (s->ula & (ULA_MOTOR | ULA_RS423)) != ULA_MOTOR) {
+		return;
+	}
+	// A fast tape waits for the last byte to be read, until a real one would be there too: no byte is lost that wouldn't
+	// have been
+	unsigned speed = m->tapeSpeed ? m->tapeSpeed : 1;
+	if (speed > 1 && s->at.block < m->tape->count) {
+		// Programs take a block's first bytes one by one, in the time that a real tape gives them, and need some of the
+		// tone before to be ready
+		bool const bytes = m->tape->blocks[s->at.block].kind == ARQ_TAPE_FRAMED;
+		speed = !bytes ? (speed + 1) / 2 : s->at.byte < HEADER_BYTES ? 1 : speed;
+	}
+	if (m->tapeSpeed > 1 && s->full && s->ahead) {
+		s->ahead -= s->ahead < cycles ? s->ahead : cycles;
+		return;
+	}
+	s->left -= (int32_t) (cycles * 7 / 4 * speed);
+	s->ahead += s->ahead < AHEAD_MOST ? cycles * (speed - 1) : 0;
+	while (s->left <= 0) {
+		uint32_t clocks = 0;
+		uint8_t level;
+		if (arqTapeNext(m->tape, &s->at, false, &clocks, &level) != ARQ_TAPE_PULSE) {
+			s->left = ARQ_TAPE_HZ / 100;
+			return;
+		}
+		s->left += (int32_t) (clocks < INT32_MAX / 2 ? clocks : INT32_MAX / 2);
+		tapePulse(m, clocks);
+	}
+}
+
+static uint8_t serialRead(struct Bbc* m, unsigned a) {
+	struct BbcSerial* const s = &m->serial;
+	if (!(a & 1)) {
+		s->statusRead = s->carrierSeen;
+		return s->full | !s->sending << 1 | (s->carrier | s->carrierSeen) << 2 | s->frame << 4 | s->lost << 5 | s->parity << 6 | serialIrq(s) << 7;
+	}
+	if (s->statusRead) {
+		s->carrierSeen = s->statusRead = 0;
+	}
+	s->full = s->lost = 0;
+	interrupts(m);
+	return s->data;
+}
+
+static void serialWrite(struct Bbc* m, unsigned a, uint8_t v) {
+	struct BbcSerial* const s = &m->serial;
+	if (a & 1) {
+		static const uint16_t rates[8] = { 1, 16, 4, 128, 2, 64, 8, 256 };
+		s->sending = rates[s->ula & 7] * ((s->control & 3) == 2 ? 104u : 26u) * 10;
+	} else {
+		s->control = v;
+		if ((v & 3) == 3) {
+			s->full = s->lost = s->frame = s->parity = s->carrierSeen = s->statusRead = s->bit = 0;
+			s->sending = 0;
+		}
+	}
+	interrupts(m);
+}
+
+static void ulaSerial(struct Bbc* m, uint8_t v) {
+	struct BbcSerial* const s = &m->serial;
+	if ((s->ula ^ v) & ULA_MOTOR) {
+		s->ones = s->carrier = 0;
+		memset(s->lengths, 0, sizeof(s->lengths));
+	}
+	s->ula = v;
+}
+
+void bbcInsertTape(struct Bbc* m, struct ArqTape* tape) {
+	m->tape = tape;
+	m->serial.left = 0;
+	m->serial.ahead = 0;
+	arqTapeSeek(&m->serial.at, 0);
+}
+
+// Where a tape's BASIC program ends, from the block that begins it: 0 if it isn't a whole one
+static uint32_t basicEnds(const struct ArqTape* tape, uint32_t block) {
+	uint32_t at = 0, line = 0, next = 0;
+	for (; block < tape->count; block++) {
+		const struct ArqTapeBlock* const b = &tape->blocks[block];
+		const uint8_t* const p = tape->file + b->at;
+		if (b->kind != ARQ_TAPE_FRAMED || b->size < 34 || p[0] != 0x2A) {
+			continue;
+		}
+		unsigned n = 1;
+		while (n < 12 && p[n]) {
+			n++;
+		}
+		uint32_t const size = p[n + 11] | p[n + 12] << 8;
+		for (uint32_t i = 0; i < size && n + 20 + i < b->size; i++, at++) {
+			// Each line is 0D, its number and its length. After the last, the number begins FF
+			uint8_t const v = p[n + 20 + i];
+			if (at == line && v != 0x0D) {
+				return 0;
+			}
+			if (at == line + 1 && (v & 0x80)) {
+				return at + 1;
+			}
+			if (at == line + 3) {
+				if (v < 4) {
+					return 0;
+				}
+				next = line + v;
+			}
+			if (at + 1 == next) {
+				line = next;
+			}
+		}
+		if (p[n + 13] & 0x80) {
+			return 0;  // the file's last block
+		}
+	}
+	return 0;
+}
+
+void bbcTapeCommand(const struct ArqTape* tape, char command[BBC_TAPE_COMMAND]) {
+	strcpy(command, "CH.\"\"\r");
+	for (uint32_t i = 0; tape && i < tape->count; i++) {
+		const struct ArqTapeBlock* const b = &tape->blocks[i];
+		const uint8_t* const p = tape->file + b->at;
+		if (b->kind != ARQ_TAPE_FRAMED || b->size < 34 || p[0] != 0x2A) {
+			continue;
+		}
+		// A name of up to ten letters and a 0, where it loads and where it starts
+		unsigned n = 1;
+		bool plain = true;
+		while (n < 12 && p[n]) {
+			plain &= (p[n] >= '0' && p[n] <= '9') || (p[n] >= 'A' && p[n] <= 'Z');
+			n++;
+		}
+		// (then its block's number and length, a flag, where the next file is, and a checksum)
+		uint32_t const loads = p[n + 1] | p[n + 2] << 8, starts = p[n + 5] | p[n + 6] << 8;
+		uint8_t const first = p[n + 20], second = p[n + 21];
+		// A BASIC program begins so, and says it starts in BASIC's ROM or at some page. Machine code may hide behind one
+		bool const hides = starts > loads && starts < 0x8000 && ((starts | loads) & 0xFF) && starts - loads >= basicEnds(tape, i);
+		if (first != 0x0D || second >= 0x80 || hides) {
+			strcpy(command, !starts || starts == 0xFFFF ? "*E.\"\"\r" : "*RUN\r");
+		} else if (plain && n > 1 && n < 12) {
+			// By name, as some look for it where it was typed
+			snprintf(command, BBC_TAPE_COMMAND, "CH.\"%.*s\"\r", (int) n - 1, (const char*) p + 1);
+		}
+		return;
+	}
+}
+
 // The disk controller's interrupt is the processor's NMI, taken as it rises
 static void diskLine(struct Bbc* m) {
 	bool const irq = i8271Irq(&m->fdc);
@@ -373,6 +610,7 @@ static inline void tick(struct Bbc* m) {
 	if (!(m->cycles & 7)) {
 		i8271Run(&m->fdc, &m->drives, 8 * (1000000000 / BBC_CLOCK));
 		diskLine(m);
+		serialRun(m, 8);
 	}
 	if (m->adcWait && !--m->adcWait) {
 		m->adcValue = m->sticks[m->adcControl & 3] & 0xFFF0;
@@ -406,9 +644,12 @@ static uint8_t ioRead(struct Bbc* m, uint16_t a) {
 	switch (a >> 4 & 15) {
 	case 0x0:
 		if (a & 8) {
-			return a & 1 ? 0 : 0x02;   // the serial chip, with nothing on its line
+			return serialRead(m, a);
 		}
 		return a & 1 ? mc6845Read(&m->crtc) : 0;
+	case 0x1:
+		ulaSerial(m, 0xFE);
+		return 0;
 	case 0x4: case 0x5:
 		return bbcSystemRead(m, &m->system, a & 15);
 	case 0x6: case 0x7:
@@ -446,7 +687,12 @@ static void ioWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 			} else {
 				mc6845Address(&m->crtc, v);
 			}
+		} else {
+			serialWrite(m, a, v);
 		}
+		break;
+	case 0x1:
+		ulaSerial(m, v);
 		break;
 	case 0x2:
 		ulaWrite(m, a, v);
@@ -594,6 +840,19 @@ bool bbcLoadState(struct Bbc* m, const void* in, size_t size) {
 	t->held &= 0x7F;
 	t->line %= 10;
 	t->lower = !!t->lower;
+	struct BbcSerial* const s = &m->serial;
+	arqTapeLoaded(m->tape, &s->at);
+	s->ones = s->ones < CARRIER_ONES ? s->ones : CARRIER_ONES;
+	s->carrier = !!s->carrier;
+	s->carrierSeen = !!s->carrierSeen;
+	s->full = !!s->full;
+	s->lost = !!s->lost;
+	s->frame = !!s->frame;
+	s->parity = !!s->parity;
+	s->odd &= 1;
+	s->bit = s->bit < 11 ? s->bit : 0;
+	s->wait = s->wait < 1 ? !!s->bit : s->wait < 6 ? s->wait : 6;
+	s->left = s->left < -100000 ? 0 : s->left;
 	uint32_t const longest = 10 * (BBC_CLOCK / 1000);
 	m->adcWait = m->adcWait < longest ? m->adcWait : longest;
 	uint32_t const steps = BBC_CLOCK / 8 / BBC_SAMPLE_RATE;

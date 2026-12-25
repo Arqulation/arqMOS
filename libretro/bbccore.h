@@ -4,7 +4,7 @@
 #ifndef ARQ_MOS_BBCCORE_H
 #define ARQ_MOS_BBCCORE_H
 
-// The BBC Micro in the libretro core: its disks, ROMs, options, keyboard and pads. libretro.c calls these where it
+// The BBC Micro in the libretro core: its disks, tapes, ROMs, options, keyboard and pads. libretro.c calls these where it
 // calls the consoles' own, as it does the Apple II's (apple2core.h).
 
 #include "libretro.h"
@@ -14,11 +14,12 @@
 #include <stdint.h>
 
 #define BBCC_DISKS "ssd|dsd|fsd"
+#define BBCC_TAPES "uef"
 enum { BBCC_RAM_SIZE = 0x8000 };
 
 void bbccPrepareOptions(struct retro_core_option_v2_definition* definitions);
-// Whether a path is a disk, or an archive with one in it. (A playlist's first disk says whose it is)
-bool bbccIsDisk(const char* path);
+// Whether a path is a disk or a tape, or an archive with one in it. (A playlist's first says whose it is)
+bool bbccIsOurs(const char* path);
 bool bbccLoad(retro_environment_t environment, const struct retro_game_info* game);
 void bbccUnload(void);
 bool bbccLoaded(void);
