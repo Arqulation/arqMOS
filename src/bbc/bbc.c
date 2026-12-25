@@ -258,7 +258,8 @@ static inline __attribute__((always_inline)) void videoStep(struct Bbc* m, unsig
 		m->vsync = c->vsync;
 		viaSync(m);
 		bbcSystemInCa1(m, &m->system, c->vsync);
-		if (c->vsync) {
+		// (A television doesn't follow syncs that come far too often)
+		if (c->vsync && m->cycles - m->frameFrom > BBC_CLOCK / 100) {
 			m->y = 0;
 			m->text.line = m->text.lower = m->text.anyDoubled = 0;
 			m->text.frames++;
@@ -536,13 +537,71 @@ void bbcBreak(struct Bbc* m) {
 void bbcRunFrame(struct Bbc* m) {
 	m->samples = 0;
 	m->frameDone = false;
+	memset(m->picture, 0, sizeof(m->picture));
 	m->keyHeld = 0;
 	for (int i = 0; i < 16; i++) {
 		m->keyHeld |= m->keys[i] & 0xFE;
 	}
+	m->frameFrom = m->cycles;
 	uint64_t const latest = m->cycles + BBC_CLOCK / 40;
 	while (!m->frameDone && m->cycles < latest) {
 		bbcCpuStep(m, &m->cpu);
 	}
+	if (!m->frameDone) {
+		m->y = 0;  // nor wait for one that doesn't come
+	}
 	soundSync(m);
+}
+
+// A save state: everything from the processor to the sound's place
+
+enum { STATE_FROM = offsetof(struct Bbc, cpu), STATE_SIZE = offsetof(struct Bbc, keys) - offsetof(struct Bbc, cpu) };
+
+size_t bbcStateSize(void) {
+	return STATE_SIZE;
+}
+
+void bbcSave(const struct Bbc* m, void* out) {
+	memcpy(out, (const uint8_t*) m + STATE_FROM, STATE_SIZE);
+}
+
+// A state from a file or a netplay host may hold anything: what's used as an index, a count or a switch is brought
+// into range (no change to one this core saved)
+bool bbcLoadState(struct Bbc* m, const void* in, size_t size) {
+	if (size < STATE_SIZE) {
+		return false;
+	}
+	memcpy((uint8_t*) m + STATE_FROM, in, STATE_SIZE);
+	bbcCpuLoaded(&m->cpu);
+	bbcSystemLoaded(&m->system);
+	bbcUserLoaded(&m->user);
+	bbcPsgLoaded(&m->psg);
+	mc6845Loaded(&m->crtc);
+	i8271Loaded(&m->fdc, &m->drives);
+	m->bank &= 15;
+	m->keyColumn &= 15;
+	m->keyLevel = !!m->keyLevel;
+	m->fdcNmi = !!m->fdcNmi;
+	m->viaSpan = m->viaSpan < 1 ? 1 : m->viaSpan > 0x10000 ? 0x10000 : m->viaSpan;
+	m->viaDue = m->viaDue < 1 ? 1 : m->viaDue > m->viaSpan ? m->viaSpan : m->viaDue;
+	for (int i = 0; i < 16; i++) {
+		m->palette[i] &= 15;
+		m->colours[i] &= 7;
+	}
+	struct BbcTeletext* const t = &m->text;
+	t->colour &= 7;
+	t->back &= 7;
+	t->held &= 0x7F;
+	t->line %= 10;
+	t->lower = !!t->lower;
+	uint32_t const longest = 10 * (BBC_CLOCK / 1000);
+	m->adcWait = m->adcWait < longest ? m->adcWait : longest;
+	uint32_t const steps = BBC_CLOCK / 8 / BBC_SAMPLE_RATE;
+	if (m->soundCount >= steps || m->soundSum > steps * 24000) {
+		m->soundSum = m->soundCount = 0;
+	}
+	if (m->soundAt > m->cycles || m->cycles - m->soundAt > BBC_CLOCK) {
+		m->soundAt = m->cycles & ~7ull;
+	}
+	return true;
 }

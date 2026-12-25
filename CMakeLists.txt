@@ -19,6 +19,7 @@ set(CORE_SOURCES
 	src/apple2/apple2gs.c
 	src/apple2/gsdisk.c
 	src/apple2/a2disk.c
+	src/bbc/bbc.c
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -43,7 +44,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_mos STATIC ${CORE_SOURCES})
 target_include_directories(arq_mos PUBLIC src)
-target_link_libraries(arq_mos PUBLIC arqulators-common arqulators-m6502 arqulators-w65816 arqulators-m6522 arqulators-ay8910 arqulators-sn76489 arqulators-tms9918 ZLIB::ZLIB m)
+target_link_libraries(arq_mos PUBLIC arqulators-common arqulators-m6502 arqulators-w65816 arqulators-m6522 arqulators-ay8910 arqulators-sn76489 arqulators-tms9918 arqulators-mc6845 arqulators-floppy ZLIB::ZLIB m)
 target_compile_options(arq_mos PRIVATE -O3 -falign-functions=64)
 # The machines' parts call each other every cycle: let the compiler inline across their files
 include(CheckIPOSupported)
@@ -59,10 +60,12 @@ add_executable(a2run tests/a2run.c)
 target_link_libraries(a2run arq_mos m)
 add_executable(gsrun tests/gsrun.c)
 target_link_libraries(gsrun arq_mos m)
+add_executable(bbcrun tests/bbcrun.c)
+target_link_libraries(bbcrun arq_mos m)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)
-add_library(arq_mos_libretro SHARED libretro/libretro.c libretro/apple2core.c)
+add_library(arq_mos_libretro SHARED libretro/libretro.c libretro/apple2core.c libretro/bbccore.c libretro/roms.c)
 if(ANDROID)
 	set_target_properties(arq_mos_libretro PROPERTIES OUTPUT_NAME arq_mos_libretro_android)
 endif()
@@ -74,7 +77,7 @@ target_link_options(arq_mos_libretro PRIVATE -Wl,--version-script=${ARQULATORS_L
 option(ARQ_MOS_APP "Build arq_mos, the standalone SDL2 app" OFF)
 if(ARQ_MOS_APP)
 	arqulators_app(arq_mos-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c libretro/apple2core.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		SOURCES libretro/libretro.c libretro/apple2core.c libretro/bbccore.c libretro/roms.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
 		LIBS arq_mos arqulators-disks arqulators-libretro)
 endif()
 

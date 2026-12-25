@@ -17,6 +17,10 @@ static uint32_t cheevosConsole(const uint8_t* data, size_t size) {
 		size == 116480 || size == 819200) {
 		return RC_CONSOLE_APPLE_II;
 	}
+	// (A BBC Micro's disk: it has no console either)
+	if ((size >= 4 && !memcmp(data, "FSD", 3)) || size == 102400 || size == 204800 || size == 409600) {
+		return RC_CONSOLE_UNKNOWN;
+	}
 	bool const gamate = size >= 30 && !memcmp(data + 5, "COPYRIGHT BIT CORPORATION", 25);
 	bool const creativision = size < 0x4000 || size == 0x4800;
 	return gamate || creativision ? RC_CONSOLE_UNKNOWN : RC_CONSOLE_SUPERVISION;

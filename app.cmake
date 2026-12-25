@@ -16,8 +16,8 @@ set(APP_MIME application/zip)
 # The console's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 160 160)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS sv ws bin rom dsk do po nib woz 2mg m3u zip 7z)
-set(APP_ARCHIVED sv ws bin rom dsk do po nib woz 2mg)
+set(APP_EXTENSIONS sv ws bin rom dsk do po nib woz 2mg ssd dsd fsd m3u zip 7z)
+set(APP_ARCHIVED sv ws bin rom dsk do po nib woz 2mg ssd dsd fsd)
 # The systems: each one's key (its folder setting is <key>_folder), name, and the folder names it's
 # found by in the Games folder (its key and these, any case).
 set(APP_SYSTEMS supervision gamate creativision apple2)

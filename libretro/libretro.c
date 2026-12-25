@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
 #include "apple2core.h"
+#include "bbccore.h"
 #include "linkmode.h"
 #include "options.h"
 #include "migrate.h"
@@ -27,7 +28,7 @@
 // Supervision and the Bit Corporation Gamate, which came from arqNES with their code unchanged, each
 // with its four-shade LCD drawn in a palette and its sound at the console's own rate, played with one
 // pad (two Gamates on a link cable with two); the VTech CreatiVision, with its two joysticks and
-// its keyboard; and the Apple II (apple2core.c).
+// its keyboard; the Apple II (apple2core.c); and the BBC Micro (bbccore.c).
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -104,6 +105,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"need ROM 01. Applies on Restart, or when the game is next loaded for a change to or from the IIGS.",
 		NULL, "system", { { "auto", "Auto" }, { "iie", "Apple IIe" }, { "iiplus", "Apple II Plus" }, { "ii", "Apple II" },
 		{ "iigs", "Apple IIGS (ROM 03)" }, { "iigs1", "Apple IIGS (ROM 01)" }, { NULL, NULL } }, "auto" },
+	{ "arq_mos_bbc_dfs", "BBC Micro Disk System", "BBC Disk System",
+		"The ROM that reads the BBC Micro's disks. DFS 0.90 is the one most games were made with; DNFS 1.20 came later. "
+		"Applies on Restart.",
+		NULL, "system", { { "dfs090", "DFS 0.90" }, { "dnfs120", "DNFS 1.20" }, { NULL, NULL } }, "dfs090" },
 	{ "arq_mos_crv_region", "CreatiVision Region", "Region",
 		"The CreatiVision sold in Europe and Australia, with the TMS9929A at 50 Hz, or Japan's, with the "
 		"TMS9918A at 60 Hz. Changing it restarts the console.",
@@ -119,6 +124,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		{ NULL, NULL } }, "disabled" },
 	{ "arq_mos_a2_picture", "Apple II Screen", "Screen",
 		"A color television's picture, or a monochrome monitor's, which 80-column text is clearer on.",
+		NULL, "video", { { "color", "Color" }, { "white", "White" }, { "green", "Green" }, { "amber", "Amber" }, { NULL, NULL } }, "color" },
+	{ "arq_mos_bbc_picture", "BBC Micro Screen", "BBC Screen",
+		"A color monitor's picture, or a monochrome one's.",
 		NULL, "video", { { "color", "Color" }, { "white", "White" }, { "green", "Green" }, { "amber", "Amber" }, { NULL, NULL } }, "color" },
 	{ "arq_mos_a2_mockingboard", "Mockingboard", NULL,
 		"A sound card many Apple II games play music on. Each half has its own side; Mono plays both on both sides. "
@@ -143,6 +151,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Select opens the Apple II's keyboard over the picture. A presses a key, and Y holds one down until it's pressed "
 		"again.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_bbc_osk", "BBC Micro On-Screen Keyboard", "BBC On-Screen Keyboard",
+		"Select opens the BBC Micro's keyboard over the picture. A presses a key, and Y holds one down until it's pressed "
+		"again.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_a2_key_up", "D-Pad Up Key", "D-Pad Up", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_down", "D-Pad Down Key", "D-Pad Down", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_left", "D-Pad Left Key", "D-Pad Left", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
@@ -155,6 +167,20 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_mos_a2_key_l2", "L2 Button Key", "L2 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_l3", "L3 Button Key", "L3 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_r3", "R3 Button Key", "R3 Button", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "Mouse Button" },
+	{ "arq_mos_bbc_key_up", "BBC Micro D-Pad Up Key", "BBC D-Pad Up", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, ":" },
+	{ "arq_mos_bbc_key_down", "BBC Micro D-Pad Down Key", "BBC D-Pad Down", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "/" },
+	{ "arq_mos_bbc_key_left", "BBC Micro D-Pad Left Key", "BBC D-Pad Left", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "Z" },
+	{ "arq_mos_bbc_key_right", "BBC Micro D-Pad Right Key", "BBC D-Pad Right", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "X" },
+	{ "arq_mos_bbc_key_b", "BBC Micro B Button Key", "BBC B Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "Return" },
+	{ "arq_mos_bbc_key_a", "BBC Micro A Button Key", "BBC A Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "Space" },
+	{ "arq_mos_bbc_key_x", "BBC Micro X Button Key", "BBC X Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "Shift" },
+	{ "arq_mos_bbc_key_y", "BBC Micro Y Button Key", "BBC Y Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "Escape" },
+	{ "arq_mos_bbc_key_start", "BBC Micro Start Button Key", "BBC Start Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "Space" },
+	{ "arq_mos_bbc_key_l", "BBC Micro L Button Key", "BBC L Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "1" },
+	{ "arq_mos_bbc_key_r", "BBC Micro R Button Key", "BBC R Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "2" },
+	{ "arq_mos_bbc_key_l2", "BBC Micro L2 Button Key", "BBC L2 Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_bbc_key_l3", "BBC Micro L3 Button Key", "BBC L3 Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "None" },
+	{ "arq_mos_bbc_key_r3", "BBC Micro R3 Button Key", "BBC R3 Button", "The key this presses on the BBC Micro.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_gm_link", "Link Mode", "Mode",
 		"The Gamate's link cable, for its two-player games. Together: both Gamates on every device, the second "
 		"on controller 2 or the second player, restarted when this changes; Separate: one Gamate per device over "
@@ -188,6 +214,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"restarts the console.",
 		NULL, "media", { { "1", "Game 1" }, { "2", "Game 2" }, { "3", "Game 3" }, { "4", "Game 4" }, { "5", "Game 5" },
 		{ "6", "Game 6" }, { "7", "Game 7" }, { "8", "Game 8" }, { NULL, NULL } }, "1" },
+	{ "arq_mos_bbc_boot", "BBC Micro Disk Auto-Start", "BBC Disk Auto-Start",
+		"Starts the disk as holding Shift does when the BBC Micro is turned on. Off: it waits for a command. Applies on Restart.",
+		NULL, "media", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_bbc_protect", "BBC Micro Disk Write Protection", "BBC Disk Write Protection",
+		"Auto: an original disk (.fsd) can't be written to, which a few games check. What's written goes to the save "
+		"folder, never to the disk's own file.",
+		NULL, "media", { { "auto", "Auto" }, { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_channel_selection", "Channel Selection", NULL,
 		"Shows a switch below for each channel, to hear one or a few on their own for ripping music or a "
 		"closer listen; Off plays everything. Only the sound changes, so netplay, run-ahead and states aren't "
@@ -208,13 +241,13 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 };
 
 static struct retro_core_option_v2_category categories[] = {
-	{ "system", "System", "The Apple II's model and the CreatiVision's region." },
-	{ "video", "Video", "The handhelds' LCD, and the Apple II's screen." },
+	{ "system", "System", "The Apple II's model, the BBC Micro's disk system and the CreatiVision's region." },
+	{ "video", "Video", "The handhelds' LCD, and the computers' screens." },
 	{ "audio", "Audio", "The CreatiVision's sound chip." },
-	{ "input", "Input", "Turbo, the D-pad and the on-screen keyboard." },
-	{ "input_keys", "Input: Keys", "The Apple II keys controller 1's buttons press." },
+	{ "input", "Input", "Turbo, the D-pad and the on-screen keyboards." },
+	{ "input_keys", "Input: Keys", "The computers' keys that controller 1's buttons press." },
 	{ "link", "Link", "Two Gamates on a link cable: Link Mode, its timing, and the two screens." },
-	{ "media", "Media and Saves", "A Supervision multicart's game." },
+	{ "media", "Media and Saves", "A Supervision multicart's game, and the BBC Micro's disks." },
 	{ "advanced", "Advanced", "Switches to mute sound channels, for ripping music." },
 	{ NULL, NULL, NULL },
 };
@@ -233,6 +266,7 @@ static bool muted(const char* key) {
 void retro_set_environment(retro_environment_t cb) {
 	environ_cb = cb;
 	a2cPrepareOptions(optionDefinitions);
+	bbccPrepareOptions(optionDefinitions);
 	for (struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		if (!strcmp(d->key, "arq_mos_turbo_period")) {
 			static char periods[TURBO_MOST - TURBO_FEWEST + 1][4];
@@ -302,6 +336,10 @@ void retro_get_system_info(struct retro_system_info* info) {
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
 	memset(info, 0, sizeof(*info));
+	if (bbccLoaded()) {
+		bbccAvInfo(info);
+		return;
+	}
 	if (a2cLoaded()) {
 		unsigned width, height;
 		a2cSize(&width, &height);
@@ -331,7 +369,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 // Shows only the options that do something for the game loaded, with the other options' values.
 // Without a game, all of them.
 static bool showOptions(void) {
-	bool const any = !svLoaded && !gmLoaded && !crvLoaded && !a2cLoaded();
+	bool const any = !svLoaded && !gmLoaded && !crvLoaded && !a2cLoaded() && !bbccLoaded();
 	bool const channels = optionIs(environ_cb, "arq_mos_channel_selection", "On");
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool const svChannel = !strncmp(d->key, "arq_mos_channel_sv_", 19), gmChannel = !strncmp(d->key, "arq_mos_channel_gm_", 19);
@@ -343,9 +381,11 @@ static bool showOptions(void) {
 			show = any || svLoaded || gmLoaded;
 		} else if (!strncmp(d->key, "arq_mos_a2_", 11)) {
 			show = any || a2cLoaded();
+		} else if (!strncmp(d->key, "arq_mos_bbc_", 12)) {
+			show = any || bbccLoaded();
 		} else if (!strcmp(d->key, "arq_mos_turbo_period") || !strcmp(d->key, "arq_mos_opposing") || !strcmp(d->key, "arq_mos_left_stick_dpad") ||
 			!strcmp(d->key, "arq_mos_channel_selection")) {
-			show = !a2cLoaded();
+			show = !a2cLoaded() && !bbccLoaded();
 		} else if (!strcmp(d->key, "arq_mos_crv_region") || !strcmp(d->key, "arq_mos_crv_clicks")) {
 			show = any || crvLoaded;
 		} else if (!strcmp(d->key, "arq_mos_sv_game")) {
@@ -369,6 +409,10 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 }
 
 void retro_reset(void) {
+	if (bbccLoaded()) {
+		bbccReset();
+		return;
+	}
 	if (a2cLoaded()) {
 		a2cReset();
 		return;
@@ -1106,15 +1150,19 @@ static void askForKeyboard(void) {
 	crvKeyCallback = environ_cb(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
 }
 
-static void runApple2(void) {
+static void runComputer(void) {
 	input_poll_cb();
 	readFastForward();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
-		a2cReadOptions();
+		if (bbccLoaded()) {
+			bbccReadOptions();
+		} else {
+			a2cReadOptions();
+		}
 	}
 	handheldCheatsApply();
-	a2cRun(video_cb, audio_batch_cb, input_state_cb, typedState);
+	(bbccLoaded() ? bbccRun : a2cRun)(video_cb, audio_batch_cb, input_state_cb, typedState);
 }
 
 // A CreatiVision frame: each pad its joystick and buttons (B button 1, A button 2), Start, Select, L and
@@ -1172,8 +1220,8 @@ static void runCreativision(void) {
 }
 
 void retro_run(void) {
-	if (a2cLoaded()) {
-		runApple2();
+	if (a2cLoaded() || bbccLoaded()) {
+		runComputer();
 		return;
 	}
 	if (crvLoaded) {
@@ -1566,8 +1614,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
 		return false;
 	}
-	if (a2cIsDisk(contentPath)) {
-		if (!a2cLoad(environ_cb, game)) {
+	bool const bbcDisk = bbccIsDisk(contentPath);
+	if (bbcDisk || a2cIsDisk(contentPath)) {
+		if (!(bbcDisk ? bbccLoad : a2cLoad)(environ_cb, game)) {
 			return false;
 		}
 		askForKeyboard();
@@ -1600,7 +1649,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 		return loadGamate(data, size);
 	}
-	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz", 360 };
+	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz, a BBC Micro disk a .ssd, .dsd or .fsd", 360 };
 	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 	return false;
 }
@@ -1614,6 +1663,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	a2cUnload();
+	bbccUnload();
 	crvLoaded = false;
 	if (gmLoaded) {
 		gamateNetplay(false, false);
@@ -1636,6 +1686,9 @@ unsigned retro_get_region(void) {
 
 // A Gamate's state is both Gamates', then this device's session tag
 size_t retro_serialize_size(void) {
+	if (bbccLoaded()) {
+		return bbccStateSize();
+	}
 	if (a2cLoaded()) {
 		return a2cStateSize();
 	}
@@ -1653,6 +1706,9 @@ size_t retro_serialize_size(void) {
 
 bool retro_serialize(void* data, size_t size) {
 	checkNetplay();
+	if (bbccLoaded()) {
+		return size >= bbccStateSize() && bbccSave(data);
+	}
 	if (a2cLoaded()) {
 		return size >= a2cStateSize() && a2cSave(data);
 	}
@@ -1685,6 +1741,9 @@ bool retro_serialize(void* data, size_t size) {
 
 bool retro_unserialize(const void* data, size_t size) {
 	checkNetplay();
+	if (bbccLoaded()) {
+		return bbccLoadState(data, size);
+	}
 	if (a2cLoaded()) {
 		return a2cLoadState(data, size);
 	}
@@ -1750,7 +1809,11 @@ static bool handheldCheatAdd(const char* code) {
 static void handheldCheatsApply(void) {
 	for (int i = 0; i < handheldCheatCount; i++) {
 		uint16_t const a = handheldCheats[i].address;
-		if (a2cLoaded()) {
+		if (bbccLoaded()) {
+			if (a < BBCC_RAM_SIZE) {
+				bbccRam()[a] = handheldCheats[i].value;
+			}
+		} else if (a2cLoaded()) {
 			if (a < 0xC000) {
 				a2cRam()[a] = handheldCheats[i].value;
 			}
@@ -1781,6 +1844,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 }
 
 void* retro_get_memory_data(unsigned id) {
+	if (bbccLoaded()) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? bbccRam() : NULL;
+	}
 	if (a2cLoaded()) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? a2cRam() : id == RETRO_MEMORY_SAVE_RAM ? a2cBattery() : NULL;
 	}
@@ -1797,6 +1863,9 @@ void* retro_get_memory_data(unsigned id) {
 }
 
 size_t retro_get_memory_size(unsigned id) {
+	if (bbccLoaded()) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? BBCC_RAM_SIZE : 0;
+	}
 	if (a2cLoaded()) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? A2C_RAM_SIZE : id == RETRO_MEMORY_SAVE_RAM && a2cBattery() ? A2C_BATTERY_SIZE : 0;
 	}

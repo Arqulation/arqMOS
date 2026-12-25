@@ -69,6 +69,7 @@ struct Bbc {
 	uint8_t fire;                   // bits 0 and 1
 	struct I8271Drives drives;
 	uint8_t keyHeld;                // some key that the scan finds is down
+	uint64_t frameFrom;
 	bool frameDone;
 	unsigned samples;
 	int16_t sound[BBC_MAX_SAMPLES];
@@ -79,5 +80,9 @@ void bbcPower(struct Bbc* m);
 // The Break key: the processor and the user port, but not the memory
 void bbcBreak(struct Bbc* m);
 void bbcRunFrame(struct Bbc* m);
+size_t bbcStateSize(void);
+void bbcSave(const struct Bbc* m, void* out);
+// Put the disks back first
+bool bbcLoadState(struct Bbc* m, const void* in, size_t size);
 
 #endif

@@ -1,8 +1,8 @@
 # arqMOS
 
 A libretro core, with its own standalone app, for consoles and computers built on MOS Technology's 6502
-family: the Watara Supervision, the Bit Corporation Gamate, the VTech CreatiVision, the Apple II and the
-Apple IIGS. For ARM and x86 handhelds.
+family: the Watara Supervision, the Bit Corporation Gamate, the VTech CreatiVision, the Apple II, the
+Apple IIGS and the BBC Micro. For ARM and x86 handhelds.
 
 arqMOS began as a copy of arqNES, which ran the Supervision and the Gamate beside the NES. Their code
 moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and sample for sample.
@@ -12,16 +12,17 @@ moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and s
 - **Your own games.** arqMOS comes with no games and doesn't download any. Play only games you own,
   dumped from your own cartridges or bought legally. arqMOS doesn't support or promote piracy.
 - **Nothing is shared in netplay.** Each player needs their own copy of the game, and of the BIOS or
-  ROMs for Gamate, CreatiVision and Apple II games.
-- **Independent.** arqMOS is not affiliated with or endorsed by Watara, Bit Corporation, VTech or Apple.
-  Supervision, Gamate, CreatiVision and Apple II are their trademarks, and the Gamate and CreatiVision
-  BIOSes and the Apple II's ROMs are Bit Corporation's, VTech's and Apple's copyright.
+  ROMs for Gamate, CreatiVision, Apple II and BBC Micro games.
+- **Independent.** arqMOS is not affiliated with or endorsed by Watara, Bit Corporation, VTech, Apple,
+  Acorn or the BBC. The machines' names are their trademarks, and the Gamate and CreatiVision BIOSes and
+  the Apple II's and BBC Micro's ROMs are their makers' copyright.
 
 ## What it runs
 
 The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's; a `.bin` is the
 Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is; and a disk
-(`.dsk`, `.do`, `.po`, `.nib`, `.woz` or `.2mg`) is the Apple II's.
+(`.dsk`, `.do`, `.po`, `.nib`, `.woz` or `.2mg`) is the Apple II's, or (`.ssd`, `.dsd` or `.fsd`) the
+BBC Micro's.
 
 - Watara Supervision games (`.sv`, or `.ws`): its 65C02, 160x160 four-shade LCD, two square channels,
   noise, sample DMA, video DMA and timer, ported from MAME's driver, and cartridges up to 512 KB. A
@@ -75,6 +76,11 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
   bit by bit, so copy-protected disks work from a `.woz`. The second disk of a playlist, archive or set starts in
   drive 2: a game with no system of its own can be second after a system disk. The frontend's disk control changes
   drive 1, and choosing the disk that's in drive 2 swaps them. The Control Panel's settings are the game's save file.
+- BBC Micro disks, on a Model B with 32 KB, with its ROMs in the system folder as MAME's sets: `bbcb.zip`,
+  `bbc_acorn8271.zip` and `saa5050.zip`. The 6502 at 2 MHz, slowed for the parts on its 1 MHz bus; every screen mode,
+  with teletext and pictures that change mode partway down; the sound chip's three tones and noise; two joysticks; and
+  the Intel 8271 reading the disk's own cells, so copy-protected disks work from an `.fsd`. A disk starts by itself, as
+  with Shift held (BBC Micro Disk Auto-Start). Several disks and what's written on them are kept as the Apple II's are.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined
@@ -94,13 +100,18 @@ Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a 
 | Apple II: right stick, R3 | The mouse and its button, as a real mouse is |
 | Apple II: Select | The keyboard on the screen: A presses a key, and Y holds one until it's pressed again |
 | Apple II: keyboard | Its own keys; Backspace is the left arrow, Alt is Open and Solid Apple, F10 is Reset |
+| BBC Micro: D-pad, B, A, Start | The Z, X, : and / keys, Return, Space and Space, or the keys chosen in Input: Keys, which has every button but Select and R2 |
+| BBC Micro: X, Y, L, R | Shift, Escape, 1 and 2, chosen the same way |
+| BBC Micro: left stick, A or B | The joystick and its button; controller 2's is the second |
+| BBC Micro: Select | The keyboard on the screen, as the Apple II's |
+| BBC Micro: keyboard | Its own keys; F10 is f0, End is Copy, left Alt is Shift Lock and F12 is Break |
 | R2 | Fast-forward while held; with two Gamates together, the next screen layout |
 | L2 | With two Gamates together, fast-forward or the previous screen layout (L2 Button) |
 | Left stick | The D-pad too, unless Left Stick as D-Pad is off |
 
 ## Options
 
-The menu shows only the options that do something for the game loaded: the Apple II's only for a disk,
+The menu shows only the options that do something for the game loaded: the Apple II's and the BBC Micro's only for their disks,
 CreatiVision Region and Sound Chip Clicks only for the CreatiVision, the LCD options only for the handhelds, Multicart Game only for
 a Supervision multicart, the link options only for the Gamate (Screen Layout and the rest only with
 Link Mode Together, Gamate Link Timing only with Separate), and each console's channel switches only
@@ -110,10 +121,12 @@ for `arq_nes_`.
 | Category | Option | Values (default first) |
 | --- | --- | --- |
 | System | Apple II Model (applies on Restart; Auto is the IIe, or a II Plus or II for a disk that says it's only for those, or the IIGS for a game in a folder named `apple2gs`; to or from the IIGS when the game is next loaded) | Auto, Apple IIe, Apple II Plus, Apple II, Apple IIGS (ROM 03), Apple IIGS (ROM 01) |
+| | BBC Micro Disk System (applies on Restart) | DFS 0.90, DNFS 1.20 |
 | | CreatiVision Region (restarts the console) | Europe and Australia (50 Hz), Japan (60 Hz) |
 | Video | LCD Palette | Grey, Game Boy, Game Boy Pocket, Game Boy Light, Amber, Gamate |
 | | LCD Ghosting | Off, 25%, 50%, 75%, 100% |
 | | Apple II Screen | Color, White, Green, Amber |
+| | BBC Micro Screen | Color, White, Green, Amber |
 | Audio | CreatiVision Sound Chip Clicks (the sound chip as MAME has it: the keyboard scan clicks in quiet stretches, and the sound is quieter) | Off, On |
 | | Mockingboard (Off applies on Restart) | Stereo, Mono, Off |
 | Input | Turbo Button Period | 4 frames, Off, 2 to 120 frames |
@@ -121,7 +134,9 @@ for `arq_nes_`.
 | | Left Stick as D-Pad | On, Off |
 | | Apple II Mouse (applies on Restart) | On, Off |
 | | On-Screen Keyboard (Apple II) | On, Off |
+| | BBC Micro On-Screen Keyboard | On, Off |
 | Input: Keys | A key for each of twelve buttons (Apple II) | None, or any key, or the mouse's button |
+| | A key for each of fourteen buttons (BBC Micro) | None, or any key |
 | Link | Link Mode | Off, Together, Separate |
 | | Gamate Link Timing | Standard, Exact |
 | | Screen Layout | Side by Side, Top and Bottom, Player 1 Only, Player 2 Only |
@@ -130,6 +145,8 @@ for `arq_nes_`.
 | | Switch Controller Combo | Start + L2 + R2, L + R + A + B, L3 + R3, Start + L3, Start + R3, Off |
 | | Show Player Numbers | On, Off |
 | Media and Saves | Multicart Game (restarts the console) | Game 1 to Game 8 |
+| | BBC Micro Disk Auto-Start (applies on Restart) | On, Off |
+| | BBC Micro Disk Write Protection (Auto protects an original, an `.fsd`) | Auto, On, Off |
 | Advanced | Channel Selection | Off, On (shows a switch for each channel) |
 
 ## Building
@@ -199,6 +216,7 @@ at the top of `tests/coretest.c`.
   them at full speed.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
   tape), and the VDP's colours are the TMS9918A's for both regions.
+- BBC Micro: no cassettes, second drive, add-on ROMs or mouse, and no BBC Master or its programs.
 
 ## Credits
 
