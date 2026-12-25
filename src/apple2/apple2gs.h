@@ -63,6 +63,7 @@ struct GsMachine {
 	// Paddles, and the speaker
 	uint32_t paddleUntil[4];       // the frame's clocks when each paddle's timer ends
 	uint8_t button[3], paddle[4];
+	int32_t soundRest[2];          // the level the sound is heard about, times 1024
 	uint8_t speaker;
 	// The sound chip and the way to it
 	uint8_t soundControl, soundRead;

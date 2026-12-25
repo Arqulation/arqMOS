@@ -374,7 +374,10 @@ static void soundRun(uint32_t until) {
 		if (m->soundGot == GS_SAMPLE_CLOCKS) {
 			if (gs->soundFrames < GS_FRAME_SAMPLES) {
 				for (int i = 0; i < 2; i++) {
-					int32_t const out = m->soundSum[i] / GS_SAMPLE_CLOCKS;
+					// The speaker rests wherever it's left, so the level settles back to the middle, in about 20 ms
+					int32_t const in = m->soundSum[i] / (int32_t) GS_SAMPLE_CLOCKS;
+					int32_t const out = in - m->soundRest[i] / 1024;
+					m->soundRest[i] += out;
 					gs->sound[2 * gs->soundFrames + i] = (int16_t) (out > 32767 ? 32767 : out < -32768 ? -32768 : out);
 				}
 				gs->soundFrames++;
