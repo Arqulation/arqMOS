@@ -338,7 +338,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	// RetroArch unpacks archives itself, so achievements identify the game inside; a frontend that
 	// hands over a whole archive still has it opened here
 	info->library_name = "arqMOS";
-	info->valid_extensions = "sv|ws|bin|rom|" A2C_DISKS "|m3u";
+	info->valid_extensions = "sv|ws|bin|rom|" A2C_DISKS "|" BBCC_DISKS "|" BBCC_TAPES "|m3u";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
