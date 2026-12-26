@@ -155,6 +155,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Select opens the BBC Micro's keyboard over the picture. A presses a key, and Y holds one down until it's pressed "
 		"again.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_bbc_plus1", "Electron Joystick", NULL,
+		"The Electron's Plus 1, which joysticks and cartridges plug into. Auto: with a cartridge. On: with a tape too, for "
+		"those with a joystick. Applies on Restart.",
+		NULL, "input", { { "auto", "Auto" }, { "enabled", "On" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_a2_key_up", "D-Pad Up Key", "D-Pad Up", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_down", "D-Pad Down Key", "D-Pad Down", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_left", "D-Pad Left Key", "D-Pad Left", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
@@ -218,8 +222,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Starts the disk as holding Shift does when the BBC Micro is turned on, or types what loads a tape's first program. "
 		"Off: it waits for a command. Applies on Restart.",
 		NULL, "media", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
-	{ "arq_mos_bbc_machine", "BBC Micro or Electron Tapes", "Tape's Machine",
-		"The Acorn machine that a .uef tape runs on. Auto: the Electron if a folder or the file has its name in it, or else "
+	{ "arq_mos_bbc_machine", "BBC Micro or Electron", "Acorn Machine",
+		"The Acorn machine that a .uef tape or a .rom cartridge runs on. Auto: the Electron if a folder or the file has its name in it, or else "
 		"the BBC Micro. Applies on the next load.",
 		NULL, "media", { { "auto", "Auto" }, { "bbc", "BBC Micro" }, { "electron", "Electron" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_bbc_tape", "BBC Micro Tape Speed", "BBC Tape Speed",
@@ -1514,6 +1518,38 @@ static void setCreativisionMemoryMaps(void) {
 	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 }
 
+static int byName(const void* a, const void* b) {
+	return strcmp(((const struct string_list_elem*) a)->data, ((const struct string_list_elem*) b)->data);
+}
+
+// An Acorn cartridge: this ROM, with an archive's others
+static bool loadAcornRoms(const char* path, const uint8_t* data, size_t size) {
+	const uint8_t* roms[BBCC_ROMS_MOST + 1] = { data };
+	uint8_t* read[BBCC_ROMS_MOST + 1] = { NULL };
+	size_t sizes[BBCC_ROMS_MOST + 1] = { size };
+	unsigned count = 1;
+	struct string_list* const list = archivePath[0] ? file_archive_get_file_list(archivePath, "rom") : NULL;
+	if (list && list->size > 1) {
+		qsort(list->elems, list->size, sizeof(*list->elems), byName);
+		count = 0;
+		for (size_t i = 0; i < list->size && count <= BBCC_ROMS_MOST; i++) {
+			read[count] = archiveRead(archivePath, list->elems[i].data, &sizes[count]);
+			roms[count] = read[count];
+			count += read[count] && bbccIsRom(read[count], sizes[count]);
+		}
+	}
+	string_list_free(list);
+	bool const good = count && bbccLoadRoms(environ_cb, path, roms, sizes, count);
+	for (unsigned i = 0; i <= BBCC_ROMS_MOST; i++) {
+		free(read[i]);
+	}
+	if (good) {
+		askForKeyboard();
+		showOptions();
+	}
+	return good;
+}
+
 static bool loadCreativision(const uint8_t* data, size_t size) {
 	uint8_t* bios = crvBios();
 	if (!bios) {
@@ -1632,7 +1668,6 @@ bool retro_load_game(const struct retro_game_info* game) {
 		showOptions();
 		return true;
 	}
-	giveDescriptors();
 	const uint8_t* data;
 	size_t size;
 	free(unpacked);
@@ -1642,12 +1677,16 @@ bool retro_load_game(const struct retro_game_info* game) {
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
+	giveDescriptors();
 	// The console by the game's extension: .sv (or .ws, as MAME also takes) the Supervision; .bin the
 	// Gamate's, as No-Intro and MAME's lists have them, when it has the Gamate's header, and otherwise a
-	// CreatiVision's (a whole cartridge or one of its chips), as a .rom is
+	// CreatiVision's (a whole cartridge or one of its chips), as a .rom is that isn't Acorn's
 	const char* dot = strrchr(contentName, '.');
 	if (dot && (!strcasecmp(dot, ".sv") || !strcasecmp(dot, ".ws"))) {
 		return loadSupervision(data, size);
+	}
+	if (dot && !strcasecmp(dot, ".rom") && bbccIsRom(data, size)) {
+		return loadAcornRoms(contentPath, data, size);
 	}
 	if (dot && !strcasecmp(dot, ".rom")) {
 		return loadCreativision(data, size);
@@ -1658,7 +1697,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 		return loadGamate(data, size);
 	}
-	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz, a BBC Micro disk or tape a .ssd, .dsd, .fsd or .uef", 360 };
+	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz, a BBC Micro disk, tape or ROM a .ssd, .dsd, .fsd, .uef or .rom", 360 };
 	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 	return false;
 }

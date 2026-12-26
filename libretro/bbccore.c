@@ -25,7 +25,10 @@ static retro_environment_t environ_cb;
 static struct Bbc bbc;
 static struct Electron electron;
 static bool loaded, onTape;
-static bool isElectron;  // the tape's machine is an Electron
+static bool isElectron;  // the tape's or cartridge's machine is an Electron
+// A cartridge's ROMs, first the higher bank's. onTape is set with one too: it's without disks
+static uint8_t cartridge[BBCC_ROMS_MOST][BBC_BANK];
+static unsigned cartridgeRoms;
 static uint16_t colors[8];
 static uint16_t video[BBC_WIDTH * BBC_HEIGHT];
 
@@ -237,10 +240,25 @@ static bool electronOn(void) {
 	memcpy(electron.roms.banks[10], rom, ELK_BANK);
 	memcpy(electron.roms.banks[11], rom, ELK_BANK);
 	memcpy(electron.roms.os, rom + ELK_BANK, ELK_BANK);
+	// The Plus 1, with a cartridge in its first slot
+	for (unsigned i = 0; i < cartridgeRoms; i++) {
+		memcpy(electron.roms.banks[3 - i], cartridge[i], ELK_BANK);
+	}
+	electron.plus1 = cartridgeRoms || optionIs(environ_cb, "arq_mos_bbc_plus1", "enabled");
+	static const char* const plus1[] = { "electron_plus1.zip", NULL };
+	uint8_t* const own = electron.roms.banks[12];
+	if (electron.plus1 && romsRead(environ_cb, plus1, "plus1.rom", 0xac30b0ed, own, ELK_BANK / 4)) {
+		for (unsigned i = 1; i < 4; i++) {
+			memcpy(own + i * (ELK_BANK / 4), own, ELK_BANK / 4);
+		}
+	} else if (electron.plus1) {
+		struct retro_message message = { "arqMOS: the Electron's joystick needs electron_plus1.zip in the system folder", 480 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+	}
 	memset(electron.keys, 0, sizeof(electron.keys));
 	electronPower(&electron);
 	bootFrames = 0;
-	typed = optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? TYPED_MOST : 0;
+	typed = cartridgeRoms || optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? TYPED_MOST : 0;
 	electronInsertTape(&electron, tapesIn());
 	return true;
 }
@@ -268,11 +286,14 @@ static bool powerOn(void) {
 	if (!later && !onTape) {
 		memcpy(filing + BBC_BANK / 2, filing, BBC_BANK / 2);  // an 8 KiB ROM is there twice
 	}
+	for (unsigned i = 0; i < cartridgeRoms; i++) {
+		memcpy(bbc.roms.banks[14 - i], cartridge[i], BBC_BANK);
+	}
 	memset(bbc.keys, 0, sizeof(bbc.keys));
 	bbcPower(&bbc);
 	bool const starts = !optionIs(environ_cb, "arq_mos_bbc_boot", "disabled");
 	bootFrames = starts && !onTape ? BOOT_FRAMES : 0;
-	typed = starts && onTape ? 0 : TYPED_MOST;
+	typed = starts && onTape && !cartridgeRoms ? 0 : TYPED_MOST;
 	bbcInsertTape(&bbc, onTape ? tapesIn() : NULL);
 	return true;
 }
@@ -345,10 +366,11 @@ static void closeMedia(void) {
 	bbc.tape = NULL;
 	electron.tape = NULL;
 	isElectron = false;
+	cartridgeRoms = 0;
 }
 
 // The two machines' tapes look the same: a folder or a file named for the Electron tells them apart
-static bool electronTape(const char* path) {
+static bool electronNamed(const char* path) {
 	const char* const machine = optionValue(environ_cb, "arq_mos_bbc_machine");
 	if (machine && strcmp(machine, "auto")) {
 		return !strcmp(machine, "electron");
@@ -361,19 +383,7 @@ static bool electronTape(const char* path) {
 	return false;
 }
 
-bool bbccLoad(retro_environment_t environment, const struct retro_game_info* game) {
-	environ_cb = environment;
-	bbccUnload();
-	struct DisksGame const how = { .extensions = BBCC_DISKS, .cylinders = 80, .heads = 2, .insert = insertDisk, .kind = &acorns };
-	static struct TapesGame const tapes = { .extensions = BBCC_TAPES, .others = BBCC_DISKS, .insert = insertTape };
-	isElectron = game && electronTape(game->path);
-	onTape = tapesOpen(environ_cb, game, &tapes);
-	isElectron &= onTape;
-	if (!onTape && !disksOpen(environ_cb, NULL, game, &how)) {
-		struct retro_message message = { "arqMOS: this isn't a BBC Micro disk or tape it knows", 480 };
-		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
-		return false;
-	}
+static bool start(void) {
 	if (!powerOn()) {
 		closeMedia();
 		return false;
@@ -387,6 +397,49 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 	memory = (struct retro_memory_descriptor) { RETRO_MEMDESC_SYSTEM_RAM, bbccRam(), 0, 0, 0, 0, sizeof(bbc.ram), NULL };
 	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 	return true;
+}
+
+bool bbccLoad(retro_environment_t environment, const struct retro_game_info* game) {
+	environ_cb = environment;
+	bbccUnload();
+	struct DisksGame const how = { .extensions = BBCC_DISKS, .cylinders = 80, .heads = 2, .insert = insertDisk, .kind = &acorns };
+	static struct TapesGame const tapes = { .extensions = BBCC_TAPES, .others = BBCC_DISKS, .insert = insertTape };
+	isElectron = game && electronNamed(game->path);
+	onTape = tapesOpen(environ_cb, game, &tapes);
+	isElectron &= onTape;
+	if (!onTape && !disksOpen(environ_cb, NULL, game, &how)) {
+		struct retro_message message = { "arqMOS: this isn't a BBC Micro disk or tape it knows", 480 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	return start();
+}
+
+bool bbccIsRom(const uint8_t* data, size_t size) {
+	// The seventh byte is where the copyright message is
+	return size >= 0x1000 && !memcmp(data + data[7], "\0(C)", 4);
+}
+
+bool bbccLoadRoms(retro_environment_t environment, const char* path, const uint8_t* const* roms, const size_t* sizes, unsigned count) {
+	environ_cb = environment;
+	bbccUnload();
+	memset(cartridge, 0xFF, sizeof(cartridge));
+	for (unsigned i = 0; i < count && i < BBCC_ROMS_MOST; i++) {
+		if (sizes[i] > BBC_BANK) {
+			struct retro_message message = { "arqMOS: this Acorn cartridge has more in it than ROMs, which it doesn't have yet", 480 };
+			environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+			return false;
+		}
+		memcpy(cartridge[i], roms[i], sizes[i]);
+		// A smaller ROM is there more than once
+		for (size_t n = sizes[i]; n < BBC_BANK && !(sizes[i] & (sizes[i] - 1)); n += sizes[i]) {
+			memcpy(cartridge[i] + n, roms[i], sizes[i]);
+		}
+	}
+	cartridgeRoms = count < BBCC_ROMS_MOST ? count : BBCC_ROMS_MOST;
+	isElectron = electronNamed(path);
+	onTape = true;
+	return start();
 }
 
 void bbccUnload(void) {
@@ -499,6 +552,10 @@ static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 				}
 			}
 		}
+		for (unsigned i = 0; i < 4; i++) {
+			electron.sticks[i] = (uint8_t) (bbc.sticks[i] >> 8);
+		}
+		electron.fire = bbc.fire;
 		return;
 	}
 	memset(bbc.keys, 0, sizeof(bbc.keys));

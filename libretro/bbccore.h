@@ -21,6 +21,11 @@ void bbccPrepareOptions(struct retro_core_option_v2_definition* definitions);
 // Whether a path is a disk or a tape, or an archive with one in it. (A playlist's first says whose it is)
 bool bbccIsOurs(const char* path);
 bool bbccLoad(retro_environment_t environment, const struct retro_game_info* game);
+// Whether a ROM is one for these machines' paged banks, by the header their OS looks for
+bool bbccIsRom(const uint8_t* data, size_t size);
+// A cartridge: its ROMs, first the one for the higher bank. path tells the machines apart
+enum { BBCC_ROMS_MOST = 2 };
+bool bbccLoadRoms(retro_environment_t environment, const char* path, const uint8_t* const* roms, const size_t* sizes, unsigned count);
 void bbccUnload(void);
 bool bbccLoaded(void);
 void bbccReset(void);

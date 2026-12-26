@@ -20,7 +20,8 @@ moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and s
 ## What it runs
 
 The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's; a `.bin` is the
-Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is; and a disk
+Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is unless it
+has Acorn's header, when it's the BBC Micro's or Electron's; and a disk
 (`.dsk`, `.do`, `.po`, `.nib`, `.woz` or `.2mg`) is the Apple II's, or (`.ssd`, `.dsd` or `.fsd`) the
 BBC Micro's, as a tape (`.uef`) is.
 
@@ -85,8 +86,11 @@ BBC Micro's, as a tape (`.uef`) is.
   Apple II's are, and what's written on a disk is kept as theirs is; what's saved to tape is lost.
 - Acorn Electron tapes, with its ROMs in the system folder as MAME's set `electron.zip`. The 6502 at 2 MHz, held back
   by the memory it shares with the picture; all seven screen modes and the sound. A `.uef` tape runs on it when the
-  tape's folder or file has Electron in its name, or as BBC Micro or Electron Tapes says; the BBC Micro's other options
+  tape's folder or file has Electron in its name, or as BBC Micro or Electron says; the BBC Micro's other options
   are its too.
+- Acorn cartridges and ROMs (`.rom`), one or two of up to 16 KB: the Electron's, in the first slot of a Plus 1, when the
+  folder or file has Electron in its name, and otherwise the BBC Micro's. An archive's ROMs are one cartridge. The Plus 1's
+  own ROM is MAME's set `electron_plus1.zip`; it's in for a cartridge, and for a tape as Electron Joystick says.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined
@@ -108,7 +112,7 @@ BBC Micro's, as a tape (`.uef`) is.
 | Apple II: keyboard | Its own keys; Backspace is the left arrow, Alt is Open and Solid Apple, F10 is Reset |
 | BBC Micro: D-pad, B, A, Start | The Z, X, : and / keys, Return, Space and Space, or the keys chosen in Input: Keys, which has every button but Select and R2 |
 | BBC Micro: X, Y, L, R | Shift, Escape, 1 and 2, chosen the same way |
-| BBC Micro: left stick, A or B | The joystick and its button; controller 2's is the second |
+| BBC Micro: left stick, A or B | The joystick and its button; controller 2's is the second. The Electron's too, with a Plus 1 |
 | BBC Micro: Select | The keyboard on the screen, as the Apple II's |
 | BBC Micro: keyboard | Its own keys; F10 is f0, End is Copy, left Alt is Shift Lock and F12 is Break |
 | R2 | Fast-forward while held; with two Gamates together, the next screen layout |
@@ -141,6 +145,7 @@ for `arq_nes_`.
 | | Apple II Mouse (applies on Restart) | On, Off |
 | | On-Screen Keyboard (Apple II) | On, Off |
 | | BBC Micro On-Screen Keyboard | On, Off |
+| | Electron Joystick (applies on Restart) | Auto, On |
 | Input: Keys | A key for each of twelve buttons (Apple II) | None, or any key, or the mouse's button |
 | | A key for each of fourteen buttons (BBC Micro) | None, or any key |
 | Link | Link Mode | Off, Together, Separate |
@@ -223,7 +228,7 @@ at the top of `tests/coretest.c`.
   them at full speed.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
   tape), and the VDP's colours are the TMS9918A's for both regions.
-- BBC Micro: no saving to tape, second drive, add-on ROMs or mouse, and no BBC Master or its programs.
+- BBC Micro: no saving to tape, second drive, add-on ROMs beside a disk or tape, or mouse, and no BBC Master or its programs.
 
 ## Credits
 

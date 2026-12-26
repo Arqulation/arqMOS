@@ -293,6 +293,33 @@ static void ulaWrite(struct Electron* m, unsigned a, uint8_t v) {
 	}
 }
 
+// The Plus 1's registers: the converter's, and one for its state, the printer and the joysticks' buttons (0 while pressed)
+
+enum { CONVERTING = 80 };
+
+static uint8_t clamped(int v) {
+	return (uint8_t) (v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+static uint8_t plus1Read(struct Electron* m, uint16_t a) {
+	if (a == 0xFC70) {
+		m->convertedAt = ~(uint64_t) 0;
+		return m->converted;
+	}
+	return a == 0xFC72 ? (uint8_t) (0x0F | (m->cycles < m->convertedAt) << 6 | (~m->fire & 1) << 4 | (~m->fire & 2) << 4) : 0xFF;
+}
+
+static void plus1Write(struct Electron* m, uint16_t a, uint8_t v) {
+	if (a != 0xFC70) {
+		return;
+	}
+	const uint8_t* const in = m->sticks;
+	unsigned const n = v & 3;
+	// One input alone, one against the fourth, or one of a pair against the other
+	m->converted = (v & 12) == 4 ? in[n] : (v & 12) == 12 ? (n == 3 ? 0 : clamped(255 - (in[3] - in[n]))) : clamped(255 - (in[n ^ 1] - in[n]));
+	m->convertedAt = m->cycles + CONVERTING;
+}
+
 static uint8_t elkRead(struct Electron* m, uint16_t a) {
 	if (a < 0x8000) {
 		ramAccess(m);
@@ -313,7 +340,7 @@ static uint8_t elkRead(struct Electron* m, uint16_t a) {
 	}
 	if (a >= 0xFC00 && a < 0xFF00) {
 		slowly(m);
-		return a >= 0xFE00 ? ulaRead(m, a) : 0xFF;
+		return a >= 0xFE00 ? ulaRead(m, a) : m->plus1 ? plus1Read(m, a) : 0xFF;
 	}
 	tick(m);
 	return m->roms.os[a & 0x3FFF];
@@ -330,6 +357,8 @@ static void elkWrite(struct Electron* m, uint16_t a, uint8_t v) {
 		slowly(m);
 		if (a >= 0xFE00) {
 			ulaWrite(m, a, v);
+		} else if (m->plus1) {
+			plus1Write(m, a, v);
 		}
 	} else {
 		tick(m);

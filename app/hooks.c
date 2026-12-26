@@ -21,6 +21,10 @@ static uint32_t cheevosConsole(const uint8_t* data, size_t size) {
 	if ((size >= 4 && !memcmp(data, "FSD", 3)) || size == 102400 || size == 204800 || size == 409600) {
 		return RC_CONSOLE_UNKNOWN;
 	}
+	// (Nor do its or the Electron's tapes and cartridges: a .uef, packed or not, and Acorn's header for a ROM)
+	if (size >= 0x1000 && (!memcmp(data, "UEF File!", 10) || (data[0] == 0x1F && data[1] == 0x8B) || !memcmp(data + data[7], "\0(C)", 4))) {
+		return RC_CONSOLE_UNKNOWN;
+	}
 	bool const gamate = size >= 30 && !memcmp(data + 5, "COPYRIGHT BIT CORPORATION", 25);
 	bool const creativision = size < 0x4000 || size == 0x4800;
 	return gamate || creativision ? RC_CONSOLE_UNKNOWN : RC_CONSOLE_SUPERVISION;
