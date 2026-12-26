@@ -223,9 +223,10 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Off: it waits for a command. Applies on Restart.",
 		NULL, "media", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_bbc_machine", "BBC Micro or Electron", "Acorn Machine",
-		"The Acorn machine that a disk, a tape or a cartridge runs on. Auto: the Electron if a folder or the file has its "
-		"name in it, or else the BBC Micro. ADFS disks (.adf, .adm, .adl) are always the Electron's. Applies on the next load.",
-		NULL, "media", { { "auto", "Auto" }, { "bbc", "BBC Micro" }, { "electron", "Electron" }, { NULL, NULL } }, "auto" },
+		"The Acorn machine that a disk, a tape or a cartridge runs on. Auto: the Electron or, for disks, the "
+		"Master if a folder or the file has its name in it, or else the BBC Micro. ADFS disks (.adf, .adm, .adl) are the "
+		"Master's unless they're the Electron's. Applies on the next load.",
+		NULL, "media", { { "auto", "Auto" }, { "bbc", "BBC Micro" }, { "master", "BBC Master" }, { "electron", "Electron" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_bbc_tape", "BBC Micro Tape Speed", "BBC Tape Speed",
 		"Fast loads a cassette about eight times as quickly as a real one, which took minutes. A few games' own loaders may "
 		"need Original.",
@@ -1893,7 +1894,7 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 
 void* retro_get_memory_data(unsigned id) {
 	if (bbccLoaded()) {
-		return id == RETRO_MEMORY_SYSTEM_RAM ? bbccRam() : NULL;
+		return id == RETRO_MEMORY_SYSTEM_RAM ? bbccRam() : id == RETRO_MEMORY_SAVE_RAM ? bbccBattery() : NULL;
 	}
 	if (a2cLoaded()) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? a2cRam() : id == RETRO_MEMORY_SAVE_RAM ? a2cBattery() : NULL;
@@ -1912,7 +1913,7 @@ void* retro_get_memory_data(unsigned id) {
 
 size_t retro_get_memory_size(unsigned id) {
 	if (bbccLoaded()) {
-		return id == RETRO_MEMORY_SYSTEM_RAM ? BBCC_RAM_SIZE : 0;
+		return id == RETRO_MEMORY_SYSTEM_RAM ? BBCC_RAM_SIZE : id == RETRO_MEMORY_SAVE_RAM && bbccBattery() ? BBCC_BATTERY_SIZE : 0;
 	}
 	if (a2cLoaded()) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? A2C_RAM_SIZE : id == RETRO_MEMORY_SAVE_RAM && a2cBattery() ? A2C_BATTERY_SIZE : 0;

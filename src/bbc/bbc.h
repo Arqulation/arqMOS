@@ -11,6 +11,7 @@
 #include "m6522.h"
 #include "mc6845.h"
 #include "sn76489.h"
+#include "wd179x.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -20,6 +21,9 @@
 // sideways ROM slots, a 6845 and Acorn's video ULA (or the SAA5050 teletext chip in Mode 7) for the picture, two
 // 6522s, an SN76489 for the sound, a uPD7002 for the joysticks, a 6850 and Acorn's serial ULA for
 // the cassettes (what's saved to one is lost), and Acorn's disk upgrade, an Intel 8271.
+//
+// And the Master 128: a 65C02, 128 KiB of RAM with a second screen's and four sideways banks', a clock whose chip keeps the
+// settings, and a WD1770 for the disks.
 
 enum { BBC_BANK = 0x4000, BBC_FONT_SIZE = 960 };
 // The picture, in the ULA's 16 MHz dots and half lines. Each dot is a colour, 0 to 7: red 1, green 2, blue 4
@@ -75,11 +79,25 @@ struct Bbc {
 	uint32_t adcWait;
 	uint32_t soundSum, soundCount;
 	uint64_t soundAt;               // the cycle the sound chip has got to
+	// Only in a Master's states
+	struct BbcMaster {
+		uint8_t sideways[4][BBC_BANK];  // banks 4 to 7
+		uint8_t more[0x8000];           // Andy, at 8000 in the memory map (0000 here), Hazel, at C000 (1000), and Lynne (3000)
+		uint8_t select, access;         // FE30 and FE34
+		uint8_t data;                   // over main memory from 3000 to 7FFF, as this instruction's data have it, is Lynne
+		uint8_t drive;                  // FE24
+		// The MC146818: the clock's registers and the settings, the one chosen, and the cycles until the next second
+		uint8_t clock[64], clockAt, clockLines;
+		uint32_t second;
+		struct Wd179x fdc;
+	} master;
 	// Not in a state: what's held now, and the frame being made
 	uint8_t keys[16];               // a column each, bit n for row n, 1 while down
 	uint16_t sticks[4];             // 0 to 0xFFFF; left and up are high
 	uint8_t fire;                   // bits 0 and 1
 	struct I8271Drives drives;
+	bool isMaster;
+	struct Wd179xDrives masterDrives;
 	struct ArqTape* tape;
 	uint8_t tapeSpeed;              // how many times as fast as it was the tape runs
 	uint8_t keyHeld;                // some key that the scan finds is down
@@ -90,13 +108,14 @@ struct Bbc {
 	uint8_t picture[BBC_HEIGHT][BBC_WIDTH];
 };
 
+// isMaster, the ROMs and the disks are set before. A Master's settings, master.clock, outlast it
 void bbcPower(struct Bbc* m);
 // Puts a tape in at its start, or takes it out (NULL)
 void bbcInsertTape(struct Bbc* m, struct ArqTape* tape);
 // The Break key: the processor and the user port, but not the memory
 void bbcBreak(struct Bbc* m);
 void bbcRunFrame(struct Bbc* m);
-size_t bbcStateSize(void);
+size_t bbcStateSize(const struct Bbc* m);
 void bbcSave(const struct Bbc* m, void* out);
 // Put the disks back first
 bool bbcLoadState(struct Bbc* m, const void* in, size_t size);

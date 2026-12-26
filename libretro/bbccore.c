@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <strings.h>
 
 static retro_environment_t environ_cb;
@@ -199,7 +200,7 @@ static void descriptors(void) {
 static void protectDisk(void) {
 	struct ArqDisk* const disk = bbc.drives.disk[0];
 	// An .fsd is an original, which had no notch to write by; some look for that
-	bbc.drives.protect[0] = electron.drives.protect[0] = protectOption >= 0 ? protectOption : disk && arqDiskKind(disk) == ARQ_DISK_FSD;
+	bbc.drives.protect[0] = bbc.masterDrives.protect[0] = electron.drives.protect[0] = protectOption >= 0 ? protectOption : disk && arqDiskKind(disk) == ARQ_DISK_FSD;
 }
 
 void bbccReadOptions(void) {
@@ -281,9 +282,53 @@ static bool electronOn(void) {
 	return true;
 }
 
+static bool masterOn(void) {
+	static const char* const sets[] = { "bbcm.zip", "saa5050.zip", NULL };
+	static uint8_t rom[8][BBC_BANK];
+	if (!romsRead(environ_cb, sets, "mos320.ic24", 0x0f747ebe, rom[0], sizeof(rom)) || !romsRead(environ_cb, sets, "saa5050", 0x201490f3, bbc.roms.font, BBC_FONT_SIZE)) {
+		struct retro_message message = { "arqMOS: the BBC Master needs bbcm.zip and saa5050.zip in the system folder", 600 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	memset(bbc.roms.ram, 0, sizeof(bbc.roms.ram));
+	memset(bbc.roms.banks, 0xFF, sizeof(bbc.roms.banks));
+	memcpy(bbc.roms.os, rom[0], BBC_BANK);
+	memcpy(bbc.roms.banks[9], rom[1], 7 * BBC_BANK);
+	bbc.masterDrives.heads[0] = 2;
+	bbc.masterDrives.cylinders = 82;
+	bbc.masterDrives.kind = WD179X_1770;
+	memset(bbc.keys, 0, sizeof(bbc.keys));
+	bbcPower(&bbc);
+	bootFrames = optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? 0 : BOOT_FRAMES;
+	typed = TYPED_MOST;
+	bbcInsertTape(&bbc, NULL);
+	return true;
+}
+
+// Its clock's chip as it comes: the settings the ROMs' set has, and the time by the clock on the wall
+static void masterClock(void) {
+	static const char* const sets[] = { "bbcm.zip", NULL };
+	uint8_t* const clock = bbc.master.clock;
+	if (!romsRead(environ_cb, sets, "mos320.cmos", 0xc7f9e85a, clock, sizeof(bbc.master.clock))) {
+		memset(clock, 0, sizeof(bbc.master.clock));
+	}
+	time_t const now = time(NULL);
+	struct tm* const local = localtime(&now);
+	if (local) {
+		int const parts[][2] = { { 0, local->tm_sec < 60 ? local->tm_sec : 59 }, { 2, local->tm_min }, { 4, local->tm_hour }, { 6, local->tm_wday + 1 },
+			{ 7, local->tm_mday }, { 8, local->tm_mon + 1 }, { 9, local->tm_year % 100 } };
+		for (size_t i = 0; i < sizeof(parts) / sizeof(*parts); i++) {
+			clock[parts[i][0]] = (uint8_t) (parts[i][1] / 10 << 4 | parts[i][1] % 10);
+		}
+	}
+}
+
 static bool powerOn(void) {
 	if (isElectron) {
 		return electronOn();
+	}
+	if (bbc.isMaster) {
+		return masterOn();
 	}
 	static const char* const sets[] = { "bbcb.zip", "bbc_acorn8271.zip", "saa5050.zip", NULL };
 	memset(&bbc.roms, 0, sizeof(bbc.roms));
@@ -337,7 +382,7 @@ static const struct DisksKind acorns = {
 
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
 	(void) side;
-	bbc.drives.disk[0] = electron.drives.disk[0] = disk;
+	bbc.drives.disk[0] = bbc.masterDrives.disk[0] = electron.drives.disk[0] = disk;
 	protectDisk();
 	i8271Changed(&bbc.fdc);
 	wd179xChanged(&electron.fdc);
@@ -381,25 +426,39 @@ static void closeMedia(void) {
 		disksClose();
 	}
 	onTape = false;
-	bbc.drives.disk[0] = electron.drives.disk[0] = NULL;
+	bbc.drives.disk[0] = bbc.masterDrives.disk[0] = electron.drives.disk[0] = NULL;
 	bbc.tape = NULL;
 	electron.tape = NULL;
-	isElectron = false;
+	isElectron = bbc.isMaster = false;
 	cartridgeRoms = 0;
 }
 
 // The two machines' tapes look the same: a folder or a file named for the Electron tells them apart
-static bool electronNamed(const char* path) {
-	const char* const machine = optionValue(environ_cb, "arq_mos_bbc_machine");
-	if (machine && strcmp(machine, "auto")) {
-		return !strcmp(machine, "electron");
-	}
+static bool named(const char* path, const char* const* names) {
 	for (const char* p = path; p && *p; p++) {
-		if (!strncasecmp(p, "electron", 8)) {
-			return true;
+		for (unsigned i = 0; names[i]; i++) {
+			if (!strncasecmp(p, names[i], strlen(names[i]))) {
+				return true;
+			}
 		}
 	}
 	return false;
+}
+
+static bool machineNamed(const char* path, const char* option, const char* const* names) {
+	const char* const machine = optionValue(environ_cb, "arq_mos_bbc_machine");
+	return machine && strcmp(machine, "auto") ? !strcmp(machine, option) : named(path, names);
+}
+
+static bool electronNamed(const char* path) {
+	static const char* const names[] = { "electron", NULL };
+	return machineNamed(path, "electron", names);
+}
+
+static bool masterNamed(const char* path) {
+	// (MAME's sets for it are bbcm_flop and bbcmc_flop; bbcmicro is the BBC Micro's own)
+	static const char* const names[] = { "bbc master", "bbcmaster", "bbc_master", "bbc-master", "bbcm_", "bbcmc_", NULL };
+	return machineNamed(path, "master", names);
 }
 
 static bool start(void) {
@@ -426,13 +485,16 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 	isElectron = game && electronNamed(game->path);
 	onTape = tapesOpen(environ_cb, game, &tapes);
 	if (!onTape && !disksOpen(environ_cb, NULL, game, &how)) {
-		struct retro_message message = { "arqMOS: this isn't a BBC Micro or Electron disk or tape it knows", 480 };
+		struct retro_message message = { "arqMOS: this isn't a BBC Micro, Master or Electron disk or tape it knows", 480 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
 	// (The BBC Micro's controller can't read ADFS's disks)
 	struct ArqDisk* const disk = bbc.drives.disk[0];
-	isElectron |= !onTape && disk && arqDiskKind(disk) == ARQ_DISK_ADFS;
+	bbc.isMaster = !onTape && !isElectron && disk && (arqDiskKind(disk) == ARQ_DISK_ADFS || masterNamed(game->path));
+	if (bbc.isMaster) {
+		masterClock();
+	}
 	return start();
 }
 
@@ -560,6 +622,11 @@ static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 		bootFrames--;
 		pressed[BK_SHIFT] |= bootFrames < SHIFT_FRAMES;
 		pressed[BK_BREAK] |= isElectron && bootFrames == BOOT_FRAMES;
+		if (bbc.isMaster) {
+			// Which of its filing systems the disk is for
+			struct ArqDisk* const disk = bbc.masterDrives.disk[0];
+			pressed[disk && arqDiskKind(disk) == ARQ_DISK_ADFS ? 0x41 : 0x32] = true;  // A or D
+		}
 	}
 	if (typed < TYPED_MOST) {
 		typeCommand();
@@ -604,7 +671,7 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 	}
 	unsigned const samples = isElectron ? electron.samples : bbc.samples;
 	const int16_t* const made = isElectron ? electron.sound : bbc.sound;
-	driveIdle = (isElectron ? electron.fdc.busy : bbc.fdc.busy) ? 0 : driveIdle < DRIVE_STOPS ? driveIdle + 1 : DRIVE_STOPS;
+	driveIdle = (isElectron ? electron.fdc.busy : bbc.isMaster ? bbc.master.fdc.busy : bbc.fdc.busy) ? 0 : driveIdle < DRIVE_STOPS ? driveIdle + 1 : DRIVE_STOPS;
 	if (!onTape) {
 		disksFrame(driveIdle < DRIVE_STOPS);
 	}
@@ -635,7 +702,7 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 enum { EXTRA = OSK_STATE_SIZE + 3 };
 
 static size_t machineSize(void) {
-	return isElectron ? electronStateSize() : bbcStateSize();
+	return isElectron ? electronStateSize() : bbcStateSize(&bbc);
 }
 
 size_t bbccStateSize(void) {
@@ -675,4 +742,8 @@ bool bbccLoadState(const void* in, size_t size) {
 
 uint8_t* bbccRam(void) {
 	return isElectron ? electron.ram : bbc.ram;
+}
+
+uint8_t* bbccBattery(void) {
+	return bbc.isMaster ? bbc.master.clock + 14 : NULL;
 }

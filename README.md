@@ -23,7 +23,8 @@ The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's;
 Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is unless it
 has Acorn's header, when it's the BBC Micro's or Electron's; and a disk
 (`.dsk`, `.do`, `.po`, `.nib`, `.woz` or `.2mg`) is the Apple II's, or (`.ssd`, `.dsd` or `.fsd`) the
-BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm` or `.adl`) the Electron's.
+BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm` or `.adl`) the
+BBC Master's or Electron's.
 
 - Watara Supervision games (`.sv`, or `.ws`): its 65C02, 160x160 four-shade LCD, two square channels,
   noise, sample DMA, video DMA and timer, ported from MAME's driver, and cartridges up to 512 KB. A
@@ -84,6 +85,11 @@ BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm` or `.adl`) 
   with Shift held, and a tape by typing the command its first file needs (BBC Micro Auto-Start). BBC Micro Tape Speed
   loads tapes about eight times as fast as a real recorder, or as they were. Several disks or tapes are changed as the
   Apple II's are, and what's written on a disk is kept as theirs is; what's saved to tape is lost.
+- BBC Master 128 disks, with its ROMs in the system folder as MAME's sets `bbcm.zip` and `saa5050.zip`. The Model B's
+  parts with a 65C02, 128 KB of RAM and a WD1770 for DFS's and ADFS's disks. ADFS's (`.adf`, `.adm`, `.adl`) run on it
+  unless they're the Electron's, and an `.ssd` or `.dsd` does when its folder or file has BBC Master or MAME's `bbcm_` or
+  `bbcmc_` in its name, or as BBC Micro or Electron says. Its clock starts at the time it is, and its settings
+  (`*CONFIGURE`) are the game's save file. Tapes and ROMs run on the Model B.
 - Acorn Electron disks and tapes, with its ROMs in the system folder as MAME's set `electron.zip`. The 6502 at 2 MHz,
   held back by the memory it shares with the picture; all seven screen modes and the sound. A tape, an `.ssd` or a `.dsd`
   runs on it when its folder or file has Electron in its name, or as BBC Micro or Electron says; the BBC Micro's other

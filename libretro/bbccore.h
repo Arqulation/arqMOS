@@ -37,5 +37,8 @@ size_t bbccStateSize(void);
 bool bbccSave(void* out);
 bool bbccLoadState(const void* in, size_t size);
 uint8_t* bbccRam(void);
+// A Master's settings, or NULL
+enum { BBCC_BATTERY_SIZE = 50 };
+uint8_t* bbccBattery(void);
 
 #endif

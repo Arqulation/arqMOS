@@ -14,6 +14,19 @@ static void bbcWrite(struct Bbc* m, uint16_t a, uint8_t v);
 #define M6502_WR(m, a, v) bbcWrite(m, a, v)
 #define M6502_NMI_HELD 1
 #include "m6502.inc"
+#undef M6502_NAME
+#undef M6502_RD
+#undef M6502_WR
+#undef M6502_CMOS
+
+static uint8_t masterRead(struct Bbc* m, uint16_t a);
+static void masterWrite(struct Bbc* m, uint16_t a, uint8_t v);
+
+#define M6502_NAME(x) masterCpu##x
+#define M6502_RD(m, a) masterRead(m, a)
+#define M6502_WR(m, a, v) masterWrite(m, a, v)
+#define M6502_CMOS 1
+#include "m6502.inc"
 
 #define SN76489_NAME(x) bbcPsg##x
 #define SN76489_TI 1
@@ -61,7 +74,7 @@ static bool serialIrq(const struct BbcSerial* s) {
 }
 
 static void interrupts(struct Bbc* m) {
-	m->cpu.irq = bbcSystemIrq(&m->system) | bbcUserIrq(&m->user) << 1 | serialIrq(&m->serial) << 2;
+	m->cpu.irq = bbcSystemIrq(&m->system) | bbcUserIrq(&m->user) << 1 | serialIrq(&m->serial) << 2 | (m->isMaster && m->master.access & 0x80) << 3;
 }
 
 static void viaPlan(struct Bbc* m) {
@@ -72,9 +85,63 @@ static void viaPlan(struct Bbc* m) {
 
 static void soundSync(struct Bbc* m);
 
+// The Master's clock is on the system VIA too: port B's bits 6 and 7 choose it and say that port A is an address, and IC32's
+// bits 1 and 2 that it's read, and when
+enum { CLOCK_CHOSEN = 0x40, CLOCK_ADDRESS = 0x80, LATCH_READ = 0x02, LATCH_DATA = 0x04 };
+enum { CLOCK_B = 11, CLOCK_D = 13, CLOCK_STOPPED = 0x80, CLOCK_BINARY = 0x04 };
+
+static void clockLines(struct Bbc* m, uint8_t lines) {
+	struct BbcMaster* const g = &m->master;
+	g->clockLines = lines;
+	if (!(lines & CLOCK_CHOSEN)) {
+		return;
+	}
+	uint8_t const a = bbcSystemOutA(&m->system);
+	if (lines & CLOCK_ADDRESS) {
+		g->clockAt = a & 63;
+	}
+	if ((m->latch & (LATCH_DATA | LATCH_READ)) == LATCH_DATA && g->clockAt != CLOCK_D) {
+		g->clock[g->clockAt] = a;
+	}
+}
+
+static bool clockRead(const struct Bbc* m) {
+	return m->isMaster && m->master.clockLines & CLOCK_CHOSEN && (m->latch & (LATCH_DATA | LATCH_READ)) == (LATCH_DATA | LATCH_READ);
+}
+
+// A second later, in the 24 hours that the OS has it count
+static void clockSecond(struct BbcMaster* g) {
+	static const uint8_t days[13] = { 31, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	bool const binary = g->clock[CLOCK_B] & CLOCK_BINARY;
+	if (g->clock[CLOCK_B] & CLOCK_STOPPED) {
+		return;
+	}
+	#define GET(i) (binary ? g->clock[i] : (g->clock[i] >> 4) * 10 + (g->clock[i] & 15))
+	#define PUT(i, v) (g->clock[i] = (uint8_t) (binary ? (v) : (v) / 10 << 4 | (v) % 10))
+	unsigned const month = GET(8) < 13 ? GET(8) : 0, longest = days[month] + (month == 2 && GET(9) % 4 == 0);
+	// Seconds, minutes, hours, then the day of the week, the day, the month and the year
+	static const struct { uint8_t at, from, to; } parts[] = { { 0, 0, 59 }, { 2, 0, 59 }, { 4, 0, 23 }, { 7, 1, 0 }, { 8, 1, 12 }, { 9, 0, 99 } };
+	for (unsigned i = 0; i < sizeof(parts) / sizeof(*parts); i++) {
+		unsigned const at = parts[i].at, now = (unsigned) GET(at), last = at == 7 ? longest : parts[i].to;
+		if (at == 7) {
+			PUT(6, GET(6) < 7 ? GET(6) + 1u : 1u);
+		}
+		if (now < last) {
+			PUT(at, now + 1);
+			break;
+		}
+		PUT(at, parts[i].from);
+	}
+	#undef GET
+	#undef PUT
+}
+
 // The keyboard and the sound chip share the system VIA's port A
 
 static uint8_t systemAIn(struct Bbc* m) {
+	if (clockRead(m)) {
+		return m->master.clock[m->master.clockAt] | (m->master.clockAt == CLOCK_D ? 0x80 : 0);
+	}
 	// With the scan stopped, the port's low bits choose a key and bit 7 says whether it's down
 	if (!(m->latch & LATCH_SCAN)) {
 		uint8_t const out = bbcSystemOutA(&m->system);
@@ -102,6 +169,9 @@ static void systemAOut(struct Bbc* m, uint8_t v) {
 	if (!(m->latch & LATCH_SCAN)) {
 		keyLine(m);
 	}
+	if (m->isMaster) {
+		clockLines(m, m->master.clockLines);
+	}
 }
 
 static void systemBOut(struct Bbc* m, uint8_t v) {
@@ -110,6 +180,9 @@ static void systemBOut(struct Bbc* m, uint8_t v) {
 	if (before & ~m->latch & LATCH_SOUND) {
 		soundSync(m);
 		bbcPsgWrite(&m->psg, bbcSystemOutA(&m->system));
+	}
+	if (m->isMaster) {
+		clockLines(m, v & (CLOCK_CHOSEN | CLOCK_ADDRESS));
 	}
 }
 
@@ -241,6 +314,11 @@ static inline uint16_t screenAddress(const struct Bbc* m) {
 	return (ma & 0xFF) << 3 | (page & 15) << 11 | (m->crtc.line & 7);
 }
 
+static inline uint8_t screenByte(const struct Bbc* m) {
+	uint16_t const a = screenAddress(m);
+	return m->isMaster && m->master.access & 1 && a >= 0x3000 ? m->master.more[a] : m->ram[a];
+}
+
 // The teletext chip's picture comes three characters after the 6845 asks for it, the ULA's with it
 enum { FIRST_X = 208, FIRST_Y = 25, TEXT_DELAY = 48 };
 
@@ -292,7 +370,7 @@ static inline __attribute__((always_inline)) void videoStep(struct Bbc* m, unsig
 	if (x > BBC_WIDTH - 16u || y >= BBC_HEIGHT / 2) {
 		if (on && text) {
 			uint8_t none[16];
-			textDraw(m, m->ram[screenAddress(m)], false, none, none);
+			textDraw(m, screenByte(m), false, none, none);
 		}
 		return;
 	}
@@ -302,9 +380,9 @@ static inline __attribute__((always_inline)) void videoStep(struct Bbc* m, unsig
 		memset(top, cursor ? 7 : 0, width);
 		memset(bottom, cursor ? 7 : 0, width);
 	} else if (text) {
-		textDraw(m, m->ram[screenAddress(m)], cursor, top, bottom);
+		textDraw(m, screenByte(m), cursor, top, bottom);
 	} else {
-		unsigned const data = m->ram[screenAddress(m)], flip = cursor ? 7 : 0;
+		unsigned const data = screenByte(m), flip = cursor ? 7 : 0;
 		// The byte shifts left once a dot, 1s coming in, and bits 7, 5, 3 and 1 choose the colour
 		unsigned const dots = width >> (3 - (m->control >> 2 & 3));
 		unsigned bits = data << 16 | 0xFFFF;
@@ -467,7 +545,7 @@ void bbcInsertTape(struct Bbc* m, struct ArqTape* tape) {
 
 // The disk controller's interrupt is the processor's NMI, taken as it rises
 static void diskLine(struct Bbc* m) {
-	bool const irq = i8271Irq(&m->fdc);
+	bool const irq = m->isMaster ? wd179xDrq(&m->master.fdc) || wd179xIntrq(&m->master.fdc) : i8271Irq(&m->fdc);
 	if (irq && !m->fdcNmi) {
 		m->cpu.nmi = true;
 	}
@@ -499,7 +577,15 @@ static inline void tick(struct Bbc* m) {
 		}
 	}
 	if (!(m->cycles & 7)) {
-		i8271Run(&m->fdc, &m->drives, 8 * (1000000000 / BBC_CLOCK));
+		if (m->isMaster) {
+			wd179xRun(&m->master.fdc, &m->masterDrives, 8 * (1000000000 / BBC_CLOCK));
+			if ((m->master.second -= 8) == 0) {
+				m->master.second = BBC_CLOCK;
+				clockSecond(&m->master);
+			}
+		} else {
+			i8271Run(&m->fdc, &m->drives, 8 * (1000000000 / BBC_CLOCK));
+		}
 		diskLine(m);
 		serialRun(m, 8);
 	}
@@ -528,6 +614,9 @@ static inline void access(struct Bbc* m, uint16_t a) {
 	tick(m);
 }
 
+static uint8_t converterRead(struct Bbc* m, unsigned a);
+static void converterWrite(struct Bbc* m, unsigned a, uint8_t v);
+
 static uint8_t ioRead(struct Bbc* m, uint16_t a) {
 	if (a < 0xFE00) {
 		return 0xFF;
@@ -551,16 +640,7 @@ static uint8_t ioRead(struct Bbc* m, uint16_t a) {
 		return v;
 	}
 	case 0xC: case 0xD:
-		switch (a & 3) {
-		case 0:
-			return (m->adcControl & 15) | (m->adcValue >> 10 & 0x30) | (m->adcWait ? 0x80 : 0x40);
-		case 1:
-			bbcSystemInCb1(m, &m->system, 1);
-			return m->adcValue >> 8;
-		case 2:
-			return m->adcValue & 0xFF;
-		}
-		return 0xFF;
+		return converterRead(m, a);
 	}
 	// (Bit 0 low also says that there's no second processor)
 	return 0xFE;
@@ -606,12 +686,29 @@ static void ioWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 		diskLine(m);
 		break;
 	case 0xC: case 0xD:
-		if (!(a & 3)) {
-			m->adcControl = v;
-			m->adcWait = (v & 8 ? 10 : 4) * (BBC_CLOCK / 1000);
-			bbcSystemInCb1(m, &m->system, 1);
-		}
+		converterWrite(m, a, v);
 		break;
+	}
+}
+
+static uint8_t converterRead(struct Bbc* m, unsigned a) {
+	switch (a & 3) {
+	case 0:
+		return (m->adcControl & 15) | (m->adcValue >> 10 & 0x30) | (m->adcWait ? 0x80 : 0x40);
+	case 1:
+		bbcSystemInCb1(m, &m->system, 1);
+		return m->adcValue >> 8;
+	case 2:
+		return m->adcValue & 0xFF;
+	}
+	return 0xFF;
+}
+
+static void converterWrite(struct Bbc* m, unsigned a, uint8_t v) {
+	if (!(a & 3)) {
+		m->adcControl = v;
+		m->adcWait = (v & 8 ? 10 : 4) * (BBC_CLOCK / 1000);
+		bbcSystemInCb1(m, &m->system, 1);
 	}
 }
 
@@ -647,9 +744,130 @@ static void bbcWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 	}
 }
 
+// The Master's
+
+enum { ACCESS_SHOWN = 1, ACCESS_SCREEN = 2, ACCESS_LYNNE = 4, ACCESS_HAZEL = 8, ACCESS_ROM = 0x40, SELECT_ANDY = 0x80 };
+
+static void masterAccess(struct Bbc* m, uint16_t a) {
+	if (a >= 0xFC00 && (a < 0xFE20 || (a >= 0xFE40 && a < 0xFE80))) {
+		if (m->cycles & 1) {
+			tick(m);
+		}
+		tick(m);
+	}
+	tick(m);
+}
+
+// Where an address below FC00 is, or NULL for a ROM
+static inline uint8_t* masterRam(struct Bbc* m, uint16_t a) {
+	struct BbcMaster* const g = &m->master;
+	if (a < 0x8000) {
+		return (a >= 0x3000 && g->data ? g->more : m->ram) + a;
+	}
+	if (a < 0xC000) {
+		if (g->select & SELECT_ANDY && a < 0x9000) {
+			return g->more + (a & 0xFFF);
+		}
+		return (m->bank & 12) == 4 ? g->sideways[m->bank & 3] + (a & 0x3FFF) : NULL;
+	}
+	return g->access & ACCESS_HAZEL && a < 0xE000 ? g->more + 0x1000 + (a & 0x1FFF) : NULL;
+}
+
+static uint8_t masterIoRead(struct Bbc* m, uint16_t a) {
+	switch (a >> 2 & 63) {
+	case 0x06: case 0x07:
+		return converterRead(m, a);
+	case 0x0A: case 0x0B: {
+		uint8_t const v = wd179xRead(&m->master.fdc, &m->masterDrives, a & 3);
+		diskLine(m);
+		return v;
+	}
+	case 0x0C:
+		return m->master.select;
+	case 0x0D:
+		return m->master.access;
+	}
+	unsigned const row = a >> 4 & 15;
+	return a < 0xFE00 ? 0xFF : (row == 0 || (row >= 4 && row < 8)) ? ioRead(m, a) : 0xFE;
+}
+
+static void masterIoWrite(struct Bbc* m, uint16_t a, uint8_t v) {
+	struct BbcMaster* const g = &m->master;
+	if (a < 0xFE00) {
+		return;
+	}
+	switch (a >> 2 & 63) {
+	case 0x06: case 0x07:
+		converterWrite(m, a, v);
+		return;
+	case 0x09:
+		g->drive = v;
+		wd179xSelect(&g->fdc, v & 2 ? 1 : v & 1 ? 0 : WD179X_NO_DRIVE, v >> 4 & 1);
+		wd179xSingle(&g->fdc, v & 0x20);
+		if (!(v & 4)) {
+			wd179xReset(&g->fdc, &m->masterDrives);
+		}
+		diskLine(m);
+		return;
+	case 0x0A: case 0x0B:
+		wd179xWrite(&g->fdc, &m->masterDrives, a & 3, v);
+		diskLine(m);
+		return;
+	case 0x0C:
+		g->select = v & (SELECT_ANDY | 15);
+		m->bank = v & 15;
+		return;
+	case 0x0D:
+		g->access = v;
+		return;
+	}
+	unsigned const row = a >> 4 & 15;
+	if (row < 2 || (a & 0xFC) == 0x20 || (row >= 4 && row < 8)) {
+		ioWrite(m, a, v);
+	}
+}
+
+static uint8_t masterRead(struct Bbc* m, uint16_t a) {
+	masterAccess(m, a);
+	if (a >= 0xFC00 && a < 0xFF00 && !(m->master.access & ACCESS_ROM)) {
+		viaSync(m);
+		uint8_t const v = masterIoRead(m, a);
+		viaPlan(m);
+		return v;
+	}
+	const uint8_t* const ram = masterRam(m, a);
+	return ram ? *ram : a < 0xC000 ? m->roms.banks[m->bank][a & 0x3FFF] : m->roms.os[a & 0x3FFF];
+}
+
+static void masterWrite(struct Bbc* m, uint16_t a, uint8_t v) {
+	masterAccess(m, a);
+	uint8_t* const ram = masterRam(m, a);
+	if (ram) {
+		*ram = v;
+	} else if (a < 0xC000 && m->roms.ram[m->bank]) {
+		m->roms.banks[m->bank][a & 0x3FFF] = v;
+	} else if (a >= 0xFC00 && a < 0xFF00) {
+		viaSync(m);
+		masterIoWrite(m, a, v);
+		viaPlan(m);
+	}
+}
+
+static inline void masterStep(struct Bbc* m) {
+	// The OS's own instructions that draw, from C000 to DFFF, reach the screen that's in use
+	uint8_t const how = m->master.access;
+	m->master.data = how & ACCESS_LYNNE || (how & ACCESS_SCREEN && m->cpu.pc >= 0xC000 && m->cpu.pc < 0xE000);
+	masterCpuStep(m, &m->cpu);
+}
+
 void bbcPower(struct Bbc* m) {
+	uint8_t clock[sizeof(m->master.clock)];
+	memcpy(clock, m->master.clock, sizeof(clock));
 	size_t const from = offsetof(struct Bbc, cpu), to = offsetof(struct Bbc, keys);
 	memset((uint8_t*) m + from, 0, to - from);
+	memcpy(m->master.clock, clock, sizeof(clock));
+	m->master.second = BBC_CLOCK;
+	wd179xSelect(&m->master.fdc, WD179X_NO_DRIVE, 0);
 	memset(m->picture, 0, sizeof(m->picture));
 	mc6845Power(&m->crtc, MC6845_HD6845S);
 	bbcSystemPower(&m->system);
@@ -668,6 +886,12 @@ void bbcBreak(struct Bbc* m) {
 	i8271Reset(&m->fdc);
 	bbcUserReset(m, &m->user);
 	viaPlan(m);
+	if (m->isMaster) {
+		wd179xReset(&m->master.fdc, &m->masterDrives);
+		m->master.access = m->master.data = 0;
+		masterCpuReset(m, &m->cpu);
+		return;
+	}
 	bbcCpuReset(m, &m->cpu);
 }
 
@@ -681,6 +905,11 @@ void bbcRunFrame(struct Bbc* m) {
 	}
 	m->frameFrom = m->cycles;
 	uint64_t const latest = m->cycles + BBC_CLOCK / 40;
+	if (m->isMaster) {
+		while (!m->frameDone && m->cycles < latest) {
+			masterStep(m);
+		}
+	}
 	while (!m->frameDone && m->cycles < latest) {
 		bbcCpuStep(m, &m->cpu);
 	}
@@ -692,24 +921,31 @@ void bbcRunFrame(struct Bbc* m) {
 
 // A save state: everything from the processor to the sound's place
 
-enum { STATE_FROM = offsetof(struct Bbc, cpu), STATE_SIZE = offsetof(struct Bbc, keys) - offsetof(struct Bbc, cpu) };
+enum { STATE_FROM = offsetof(struct Bbc, cpu), MASTER_FROM = offsetof(struct Bbc, master), STATE_TO = offsetof(struct Bbc, keys) };
 
-size_t bbcStateSize(void) {
-	return STATE_SIZE;
+size_t bbcStateSize(const struct Bbc* m) {
+	return (m->isMaster ? STATE_TO : MASTER_FROM) - STATE_FROM;
 }
 
 void bbcSave(const struct Bbc* m, void* out) {
-	memcpy(out, (const uint8_t*) m + STATE_FROM, STATE_SIZE);
+	memcpy(out, (const uint8_t*) m + STATE_FROM, bbcStateSize(m));
 }
 
 // A state from a file or a netplay host may hold anything: what's used as an index, a count or a switch is brought
 // into range (no change to one this core saved)
 bool bbcLoadState(struct Bbc* m, const void* in, size_t size) {
-	if (size < STATE_SIZE) {
+	if (size < bbcStateSize(m)) {
 		return false;
 	}
-	memcpy((uint8_t*) m + STATE_FROM, in, STATE_SIZE);
-	bbcCpuLoaded(&m->cpu);
+	memcpy((uint8_t*) m + STATE_FROM, in, bbcStateSize(m));
+	if (m->isMaster) {
+		masterCpuLoaded(&m->cpu);
+		wd179xLoaded(&m->master.fdc, &m->masterDrives);
+		m->master.clockAt &= 63;
+		m->master.second = m->master.second - 1u < BBC_CLOCK ? (m->master.second + 7) & ~7u : BBC_CLOCK;
+	} else {
+		bbcCpuLoaded(&m->cpu);
+	}
 	bbcSystemLoaded(&m->system);
 	bbcUserLoaded(&m->user);
 	bbcPsgLoaded(&m->psg);

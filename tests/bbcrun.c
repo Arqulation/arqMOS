@@ -12,6 +12,7 @@
 // ^ waits). The ROMs are os12.rom, basic2.rom and saa5050. BBCRUN_ROM=file puts one more in slot 14.
 // BBCRUN_TAPE=file puts a cassette in and types what starts it, and BBCRUN_FAST=n runs it n times as fast.
 // BBCRUN_DISK=file puts a disk in drive 0, with dnfs120.rom in slot 0; BBCRUN_BOOT=1 holds Shift to start it.
+// BBCRUN_MASTER=1 runs a Master 128 instead, with mos320.ic24 and mos320.cmos; a disk starts with D, for DFS, or A, for ADFS.
 
 static bool readInto(const char* folder, const char* name, uint8_t* out, size_t size) {
 	char path[4096];
@@ -60,7 +61,17 @@ int main(int argc, char** argv) {
 	}
 	static struct Bbc m;
 	memset(m.roms.banks, 0xFF, sizeof(m.roms.banks));
-	if (!readInto(argv[1], "os12.rom", m.roms.os, BBC_BANK) || !readInto(argv[1], "basic2.rom", m.roms.banks[15], BBC_BANK) ||
+	m.isMaster = getenv("BBCRUN_MASTER");
+	if (m.isMaster) {
+		static uint8_t rom[8][BBC_BANK];
+		if (!readInto(argv[1], "mos320.ic24", rom[0], sizeof(rom)) || !readInto(argv[1], "mos320.cmos", m.master.clock, sizeof(m.master.clock)) ||
+			!readInto(argv[1], "saa5050", m.roms.font, BBC_FONT_SIZE)) {
+			fprintf(stderr, "ROMs missing from %s\n", argv[1]);
+			return 2;
+		}
+		memcpy(m.roms.os, rom[0], BBC_BANK);
+		memcpy(m.roms.banks[9], rom[1], 7 * BBC_BANK);
+	} else if (!readInto(argv[1], "os12.rom", m.roms.os, BBC_BANK) || !readInto(argv[1], "basic2.rom", m.roms.banks[15], BBC_BANK) ||
 		!readInto(argv[1], "saa5050", m.roms.font, BBC_FONT_SIZE)) {
 		fprintf(stderr, "ROMs missing from %s\n", argv[1]);
 		return 2;
@@ -74,7 +85,8 @@ int main(int argc, char** argv) {
 		size_t const size = f ? fread(image, 1, sizeof(image), f) : 0;
 		m.drives.disk[0] = arqDiskOpenAcorn(image, size);
 		m.drives.protect[0] = m.drives.disk[0] && arqDiskKind(m.drives.disk[0]) == ARQ_DISK_FSD;  // originals have no notch
-		if (!m.drives.disk[0] || !readInto(argv[1], getenv("BBCRUN_DFS") ? getenv("BBCRUN_DFS") : "dnfs120.rom", m.roms.banks[0], BBC_BANK)) {
+		m.masterDrives = (struct Wd179xDrives) { .disk = { m.drives.disk[0] }, .protect = { m.drives.protect[0] }, .heads = { 2 }, .cylinders = 82, .kind = WD179X_1770 };
+		if (!m.drives.disk[0] || (!m.isMaster && !readInto(argv[1], getenv("BBCRUN_DFS") ? getenv("BBCRUN_DFS") : "dnfs120.rom", m.roms.banks[0], BBC_BANK))) {
 			fprintf(stderr, "no disk or no DFS\n");
 			return 2;
 		}
@@ -114,6 +126,10 @@ int main(int argc, char** argv) {
 		press(&m, n < typed && (f - 100) % 8 < 4 ? keys[n] : 0);
 		if (getenv("BBCRUN_BOOT") && f < 60) {
 			m.keys[0] |= 1;
+			if (m.isMaster) {
+				bool const adfs = arqDiskKind(m.drives.disk[0]) == ARQ_DISK_ADFS;
+				m.keys[adfs ? 1 : 2] |= adfs ? 1 << 4 : 1 << 3;
+			}
 		}
 		bbcRunFrame(&m);
 		samples += m.samples;
