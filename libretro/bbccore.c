@@ -228,6 +228,22 @@ void bbccReadOptions(void) {
 	descriptors();
 }
 
+// Whether ADFS wrote the disk. What a drive read (.fdi) doesn't say, but only ADFS's is in double density, with its marks
+static bool isAdfs(struct ArqDisk* disk) {
+	if (arqDiskKind(disk) != ARQ_DISK_FDI) {
+		return arqDiskKind(disk) == ARQ_DISK_ADFS;
+	}
+	const struct ArqDiskTrack* const t = arqDiskTrack(disk, 0, 0);
+	uint32_t last = 0;
+	for (uint32_t i = 0; i < t->count; i++) {
+		last = last << 1 | (t->cells[i >> 3] >> (~i & 7) & 1);
+		if (last == 0x44894489) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // --- ROMs
 
 static bool electronOn(void) {
@@ -249,7 +265,7 @@ static bool electronOn(void) {
 	// The Plus 3, with the ROM for the disk's kind. The DFS of the Advanced Plus 4 has its own RAM for what the other keeps at
 	// 0E00 to 18FF, where many disks' programs go, so it's the better one
 	struct ArqDisk* const disk = electron.drives.disk[0];
-	bool const adfs = !disk || arqDiskKind(disk) == ARQ_DISK_ADFS;
+	bool const adfs = !disk || isAdfs(disk);
 	static const char* const plus3[] = { "electron_plus3.zip", NULL };
 	electron.plus3 = !onTape;
 	static const char* const plus4[] = { "ap34.zip", "ap4.zip", "electron_plus3.zip", NULL };
@@ -491,7 +507,7 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 	}
 	// (The BBC Micro's controller can't read ADFS's disks)
 	struct ArqDisk* const disk = bbc.drives.disk[0];
-	bbc.isMaster = !onTape && !isElectron && disk && (arqDiskKind(disk) == ARQ_DISK_ADFS || masterNamed(game->path));
+	bbc.isMaster = !onTape && !isElectron && disk && (isAdfs(disk) || masterNamed(game->path));
 	if (bbc.isMaster) {
 		masterClock();
 	}
@@ -625,7 +641,7 @@ static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 		if (bbc.isMaster) {
 			// Which of its filing systems the disk is for
 			struct ArqDisk* const disk = bbc.masterDrives.disk[0];
-			pressed[disk && arqDiskKind(disk) == ARQ_DISK_ADFS ? 0x41 : 0x32] = true;  // A or D
+			pressed[disk && isAdfs(disk) ? 0x41 : 0x32] = true;  // A or D
 		}
 	}
 	if (typed < TYPED_MOST) {

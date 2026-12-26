@@ -336,6 +336,7 @@ int main(int argc, char** argv) {
 	SYM(retro_deinit);
 	SYM(retro_set_controller_port_device);
 	SYM(retro_get_memory_data);
+	SYM(retro_get_memory_size);
 	// Some cores set up in retro_init what the other callbacks use
 	p_retro_set_environment(environment);
 	p_retro_init();
@@ -362,6 +363,17 @@ int main(int argc, char** argv) {
 		printf("LOAD FAILED\n");
 		return 3;
 	}
+	// CORETEST_SRAM=file: the game's save file, read if it's there and written at the end
+	const char* const sram = getenv("CORETEST_SRAM");
+	if (sram && p_retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)) {
+		FILE* const f = fopen(sram, "rb");
+		if (f) {
+			size_t const got = fread(p_retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), 1, p_retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), f);
+			printf("save file: %zu bytes read\n", got);
+			fclose(f);
+		}
+	}
+
 	// CORETEST_PORTS="device,device": libretro device ids for ports 1 and 2
 	if (getenv("CORETEST_PORTS")) {
 		unsigned devices[2] = { 1, 1 };
@@ -439,6 +451,13 @@ int main(int argc, char** argv) {
 		const uint8_t* ram = p_retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
 		for (int i = 0; ram && i < atoi(getenv("CORETEST_RAM")); i++) {
 			printf("%02X%c", ram[i], i % 16 == 15 ? '\n' : ' ');
+		}
+	}
+	if (sram && p_retro_get_memory_size(RETRO_MEMORY_SAVE_RAM)) {
+		FILE* const f = fopen(sram, "wb");
+		if (f) {
+			fwrite(p_retro_get_memory_data(RETRO_MEMORY_SAVE_RAM), 1, p_retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), f);
+			fclose(f);
 		}
 	}
 	p_retro_unload_game();

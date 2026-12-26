@@ -224,8 +224,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "media", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_bbc_machine", "BBC Micro or Electron", "Acorn Machine",
 		"The Acorn machine that a disk, a tape or a cartridge runs on. Auto: the Electron or, for disks, the "
-		"Master if a folder or the file has its name in it, or else the BBC Micro. ADFS disks (.adf, .adm, .adl) are the "
-		"Master's unless they're the Electron's. Applies on the next load.",
+		"Master if a folder or the file has its name in it, or else the BBC Micro. ADFS disks (.adf, .adm, .adl, .fdi) are "
+		"the Master's unless they're the Electron's. Applies on the next load.",
 		NULL, "media", { { "auto", "Auto" }, { "bbc", "BBC Micro" }, { "master", "BBC Master" }, { "electron", "Electron" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_bbc_tape", "BBC Micro Tape Speed", "BBC Tape Speed",
 		"Fast loads a cassette about eight times as quickly as a real one, which took minutes. A few games' own loaders may "
