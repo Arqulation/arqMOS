@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <zlib.h>
 #include <strings.h>
 
 static retro_environment_t environ_cb;
@@ -313,9 +314,13 @@ static bool masterOn(void) {
 	bbc.masterDrives.heads[0] = 2;
 	bbc.masterDrives.cylinders = 82;
 	bbc.masterDrives.kind = WD179X_1770;
+	// A cartridge has the first two banks
+	for (unsigned i = 0; i < cartridgeRoms; i++) {
+		memcpy(bbc.roms.banks[i], cartridge[i], BBC_BANK);
+	}
 	memset(bbc.keys, 0, sizeof(bbc.keys));
 	bbcPower(&bbc);
-	bootFrames = optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? 0 : BOOT_FRAMES;
+	bootFrames = cartridgeRoms || optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? 0 : BOOT_FRAMES;
 	typed = TYPED_MOST;
 	bbcInsertTape(&bbc, NULL);
 	return true;
@@ -514,9 +519,21 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 	return start();
 }
 
+// The Master's cartridges with a button, RAM in pages or a card's reader
+static bool romHasMore(const uint8_t* data, size_t size) {
+	static const uint32_t those[] = { 0x8c633300, 0xbab5539c, 0xa2891718, 0x36bc3af1, 0x4b8a1a44, 0xe9a8139e, 0xf9cc2e5e };
+	uint32_t const crc = (uint32_t) crc32(0, data, (uInt) size);
+	for (unsigned i = 0; i < sizeof(those) / sizeof(*those); i++) {
+		if (crc == those[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool bbccIsRom(const uint8_t* data, size_t size) {
-	// The seventh byte is where the copyright message is
-	return size >= 0x1000 && !memcmp(data + data[7], "\0(C)", 4);
+	// The seventh byte is where the copyright message is. (One with a button has its data's lines crossed)
+	return size >= 0x1000 && (!memcmp(data + data[7], "\0(C)", 4) || romHasMore(data, size));
 }
 
 bool bbccLoadRoms(retro_environment_t environment, const char* path, const uint8_t* const* roms, const size_t* sizes, unsigned count) {
@@ -524,7 +541,7 @@ bool bbccLoadRoms(retro_environment_t environment, const char* path, const uint8
 	bbccUnload();
 	memset(cartridge, 0xFF, sizeof(cartridge));
 	for (unsigned i = 0; i < count && i < BBCC_ROMS_MOST; i++) {
-		if (sizes[i] > BBC_BANK) {
+		if (sizes[i] > BBC_BANK || romHasMore(roms[i], sizes[i])) {
 			struct retro_message message = { "arqMOS: this Acorn cartridge has more in it than ROMs, which it doesn't have yet", 480 };
 			environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 			return false;
@@ -537,6 +554,10 @@ bool bbccLoadRoms(retro_environment_t environment, const char* path, const uint8
 	}
 	cartridgeRoms = count < BBCC_ROMS_MOST ? count : BBCC_ROMS_MOST;
 	isElectron = electronNamed(path);
+	bbc.isMaster = !isElectron && masterNamed(path);
+	if (bbc.isMaster) {
+		masterClock();
+	}
 	onTape = true;
 	return start();
 }

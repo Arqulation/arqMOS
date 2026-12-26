@@ -99,9 +99,11 @@ BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm`, `.adl` or
 - The Electron's disks are in a Plus 3's drive, with its ROMs as `electron_plus3.zip`: ADFS's (`.adf`, `.adm`, `.adl`)
   and DFS's. Many DFS disks need the DFS of the Advanced Plus 4, which has memory of its own: with MAME's `ap34.zip` or
   `ap4.zip` in the system folder too, it's the one used. They start by themselves, as with Shift and Break.
-- Acorn cartridges and ROMs (`.rom`), one or two of up to 16 KB: the Electron's, in the first slot of a Plus 1, when the
-  folder or file has Electron in its name, and otherwise the BBC Micro's. An archive's ROMs are one cartridge. The Plus 1's
-  own ROM is MAME's set `electron_plus1.zip`; it's in for a cartridge, and for a disk or tape as Electron Joystick says.
+- Acorn cartridges and ROMs (`.rom`), one or two of up to 16 KB: the Electron's, in the first slot of a Plus 1, when
+  the folder or file has Electron in its name, the BBC Master's when it's named for that machine as its disks are, and
+  otherwise the BBC Micro's. An archive's ROMs are one cartridge. The Master's with a button, paged RAM or a card
+  reader don't run. The Plus 1's own ROM is MAME's set `electron_plus1.zip`; it's in for a cartridge, and for a disk
+  or tape as Electron Joystick says.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined
