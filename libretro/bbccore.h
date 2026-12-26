@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BBCC_DISKS "ssd|dsd|fsd"
+#define BBCC_DISKS "ssd|dsd|fsd|adf|adm|adl"
 #define BBCC_TAPES "uef"
 enum { BBCC_RAM_SIZE = 0x8000 };
 

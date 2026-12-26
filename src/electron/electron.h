@@ -6,6 +6,7 @@
 
 #include "acorn/acorntape.h"
 #include "m6502.h"
+#include "wd179x.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -13,7 +14,7 @@
 
 // The Acorn Electron: a 6502 at 2 MHz, 32 KiB of RAM that it only reaches at half that, and one chip of Acorn's, the ULA,
 // for all the rest: the picture, a square wave, the cassette, the keyboard and the interrupts. The Plus 1 that plugs into it
-// has two cartridge slots, each two banks of ROM, and an ADC0844 for two joysticks.
+// has two cartridge slots, each two banks of ROM, and an ADC0844 for two joysticks; the Plus 3 has a WD1770 for disks.
 
 enum { ELK_BANK = 0x4000 };
 // The picture, the same shape as the BBC Micro's: 16 MHz dots and half lines, each a colour, 0 to 7
@@ -23,7 +24,7 @@ enum { ELK_KEY_COLUMNS = 14 };
 
 struct ElectronRoms {
 	uint8_t os[ELK_BANK];
-	uint8_t banks[16][ELK_BANK];    // (0 to 3 are the Plus 1's cartridges, 8 and 9 the keyboard, 10 and 11 BASIC, 12 the Plus 1's own)
+	uint8_t banks[16][ELK_BANK];    // (0 to 3 are the Plus 1's cartridges, 4 the Plus 3's, 8 and 9 the keyboard, 10 and 11 BASIC, 12 the Plus 1's own)
 };
 
 struct Electron {
@@ -32,7 +33,8 @@ struct Electron {
 	struct M6502 cpu;
 	uint8_t ram[0x8000];
 	uint64_t cycles;                // of 2 MHz
-	uint8_t bank;
+	uint8_t bank;                   // what's at 8000: the ULA's, for the keyboard and BASIC, or else what's plugged in has its own
+	uint8_t ulaBank, outerBank;
 	// The ULA
 	uint8_t status, enabled;        // interrupts: 1 any, 2 power on, 4 end of display, 8 clock, 10 received, 20 sent, 40 tone
 	uint8_t control;                // FE07: 1-2 what the cassette's part does, 3-5 the mode, 6 the motor, 7 Caps Lock's light
@@ -57,11 +59,18 @@ struct Electron {
 	// The Plus 1's converter: what it last made, and the cycle that's ready at (~0 once it has been read)
 	uint8_t converted;
 	uint64_t convertedAt;
+	// The Plus 3's, and the cycle it has been run to
+	struct Wd179x fdc;
+	uint64_t fdcAt;
+	uint8_t diskRam[0x1000];        // at B000 in the disk ROM's bank, where some have it
 	// Not in a state: what's held now, and the frame being made
 	uint8_t keys[ELK_KEY_COLUMNS];  // a column each, bits 0 to 3, 1 while down
 	struct ArqTape* tape;
 	uint8_t tapeSpeed;              // how many times as fast as it was the tape runs
 	bool plus1;                     // it's plugged in
+	bool plus3;                     // and so is this
+	bool plus3Ram;                  // with that RAM
+	struct Wd179xDrives drives;
 	uint8_t sticks[4];              // two joysticks' axes, across and up, high to the left and up
 	uint8_t fire;                   // their buttons, bits 0 and 1
 	bool frameDone;

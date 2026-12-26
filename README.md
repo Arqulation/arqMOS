@@ -23,7 +23,7 @@ The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's;
 Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is unless it
 has Acorn's header, when it's the BBC Micro's or Electron's; and a disk
 (`.dsk`, `.do`, `.po`, `.nib`, `.woz` or `.2mg`) is the Apple II's, or (`.ssd`, `.dsd` or `.fsd`) the
-BBC Micro's, as a tape (`.uef`) is.
+BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm` or `.adl`) the Electron's.
 
 - Watara Supervision games (`.sv`, or `.ws`): its 65C02, 160x160 four-shade LCD, two square channels,
   noise, sample DMA, video DMA and timer, ported from MAME's driver, and cartridges up to 512 KB. A
@@ -84,13 +84,16 @@ BBC Micro's, as a tape (`.uef`) is.
   with Shift held, and a tape by typing the command its first file needs (BBC Micro Auto-Start). BBC Micro Tape Speed
   loads tapes about eight times as fast as a real recorder, or as they were. Several disks or tapes are changed as the
   Apple II's are, and what's written on a disk is kept as theirs is; what's saved to tape is lost.
-- Acorn Electron tapes, with its ROMs in the system folder as MAME's set `electron.zip`. The 6502 at 2 MHz, held back
-  by the memory it shares with the picture; all seven screen modes and the sound. A `.uef` tape runs on it when the
-  tape's folder or file has Electron in its name, or as BBC Micro or Electron says; the BBC Micro's other options
-  are its too.
+- Acorn Electron disks and tapes, with its ROMs in the system folder as MAME's set `electron.zip`. The 6502 at 2 MHz,
+  held back by the memory it shares with the picture; all seven screen modes and the sound. A tape, an `.ssd` or a `.dsd`
+  runs on it when its folder or file has Electron in its name, or as BBC Micro or Electron says; the BBC Micro's other
+  options are its too.
+- The Electron's disks are in a Plus 3's drive, with its ROMs as `electron_plus3.zip`: ADFS's (`.adf`, `.adm`, `.adl`)
+  and DFS's. Many DFS disks need the DFS of the Advanced Plus 4, which has memory of its own: with MAME's `ap34.zip` or
+  `ap4.zip` in the system folder too, it's the one used. They start by themselves, as with Shift and Break.
 - Acorn cartridges and ROMs (`.rom`), one or two of up to 16 KB: the Electron's, in the first slot of a Plus 1, when the
   folder or file has Electron in its name, and otherwise the BBC Micro's. An archive's ROMs are one cartridge. The Plus 1's
-  own ROM is MAME's set `electron_plus1.zip`; it's in for a cartridge, and for a tape as Electron Joystick says.
+  own ROM is MAME's set `electron_plus1.zip`; it's in for a cartridge, and for a disk or tape as Electron Joystick says.
 - Games inside `.zip` and `.7z` archives. RetroArch unpacks them, so achievements recognize the game;
   a frontend that hands over the archive itself has it opened by the core.
 - Save states, run-ahead and netplay; cheats that write RAM: `AAAA:VV` (or `AAAAVV`), several joined

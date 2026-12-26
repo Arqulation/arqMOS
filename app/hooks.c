@@ -17,8 +17,8 @@ static uint32_t cheevosConsole(const uint8_t* data, size_t size) {
 		size == 116480 || size == 819200) {
 		return RC_CONSOLE_APPLE_II;
 	}
-	// (A BBC Micro's disk: it has no console either)
-	if ((size >= 4 && !memcmp(data, "FSD", 3)) || size == 102400 || size == 204800 || size == 409600) {
+	// (A BBC Micro's or Electron's disk: it has no console either)
+	if ((size >= 0x700 && !memcmp(data + 0x201, "Hugo", 4)) || (size >= 4 && !memcmp(data, "FSD", 3)) || size == 102400 || size == 204800 || size == 409600) {
 		return RC_CONSOLE_UNKNOWN;
 	}
 	// (Nor do its or the Electron's tapes and cartridges: a .uef, packed or not, and Acorn's header for a ROM)

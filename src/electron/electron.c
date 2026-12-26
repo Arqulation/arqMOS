@@ -242,6 +242,10 @@ static uint8_t ulaRead(struct Electron* m, unsigned a) {
 	return m->roms.os[0x3E00 | (a & 0xFF)];
 }
 
+static void chooseBank(struct Electron* m) {
+	m->bank = (m->ulaBank & 12) == 8 ? m->ulaBank : m->outerBank;
+}
+
 static void ulaWrite(struct Electron* m, unsigned a, uint8_t v) {
 	draw(m);
 	switch (a & 15) {
@@ -261,10 +265,15 @@ static void ulaWrite(struct Electron* m, unsigned a, uint8_t v) {
 		interrupts(m);
 		break;
 	case 5:
-		// (The keyboard's and BASIC's banks are only left by way of 12 to 15)
-		if ((m->bank & 12) != 8 || (v & 8)) {
-			m->bank = v & 15;
+		// The keyboard's and BASIC's are only left by way of 12 to 15. What's plugged in sees FE05 too, but takes a bank only
+		// from what clears no interrupt
+		if ((m->ulaBank & 12) != 8 || (v & 8)) {
+			m->ulaBank = v & 15;
 		}
+		if (!(v & 0xF0)) {
+			m->outerBank = v & 15;
+		}
+		chooseBank(m);
 		m->status &= (uint8_t) ~((v & 0x10 ? INT_DISPLAY : 0) | (v & 0x20 ? INT_CLOCK : 0) | (v & 0x40 ? INT_TONE : 0));
 		interrupts(m);
 		break;
@@ -320,6 +329,35 @@ static void plus1Write(struct Electron* m, uint16_t a, uint8_t v) {
 	m->convertedAt = m->cycles + CONVERTING;
 }
 
+// The Plus 3: the controller's registers, and one for its drive, side, density and reset. Nothing it does interrupts
+
+static void fdcRun(struct Electron* m) {
+	wd179xRun(&m->fdc, &m->drives, (uint32_t) (m->cycles - m->fdcAt) * (1000000000 / ELK_CLOCK));
+	m->fdcAt = m->cycles;
+}
+
+static uint8_t plus3Read(struct Electron* m, uint16_t a) {
+	fdcRun(m);
+	return wd179xRead(&m->fdc, &m->drives, a & 3);
+}
+
+static void plus3Write(struct Electron* m, uint16_t a, uint8_t v) {
+	fdcRun(m);
+	if (a != 0xFCC0) {
+		wd179xWrite(&m->fdc, &m->drives, a & 3, v);
+		return;
+	}
+	wd179xSelect(&m->fdc, v & 2 ? 1 : v & 1 ? 0 : WD179X_NO_DRIVE, v >> 2 & 1);
+	wd179xSingle(&m->fdc, v & 8);
+	if (!(v & 0x20)) {
+		wd179xReset(&m->fdc, &m->drives);
+	}
+}
+
+static uint8_t expansionRead(struct Electron* m, uint16_t a) {
+	return m->plus3 && (a & 0xFFFC) == 0xFCC4 ? plus3Read(m, a) : m->plus1 ? plus1Read(m, a) : 0xFF;
+}
+
 static uint8_t elkRead(struct Electron* m, uint16_t a) {
 	if (a < 0x8000) {
 		ramAccess(m);
@@ -336,11 +374,11 @@ static uint8_t elkRead(struct Electron* m, uint16_t a) {
 			return v & 15;
 		}
 		tick(m);
-		return m->roms.banks[m->bank][a & 0x3FFF];
+		return m->bank == 4 && a >= 0xB000 && m->plus3Ram ? m->diskRam[a & 0xFFF] : m->roms.banks[m->bank][a & 0x3FFF];
 	}
 	if (a >= 0xFC00 && a < 0xFF00) {
 		slowly(m);
-		return a >= 0xFE00 ? ulaRead(m, a) : m->plus1 ? plus1Read(m, a) : 0xFF;
+		return a >= 0xFE00 ? ulaRead(m, a) : expansionRead(m, a);
 	}
 	tick(m);
 	return m->roms.os[a & 0x3FFF];
@@ -357,11 +395,16 @@ static void elkWrite(struct Electron* m, uint16_t a, uint8_t v) {
 		slowly(m);
 		if (a >= 0xFE00) {
 			ulaWrite(m, a, v);
+		} else if (m->plus3 && (a == 0xFCC0 || (a & 0xFFFC) == 0xFCC4)) {
+			plus3Write(m, a, v);
 		} else if (m->plus1) {
 			plus1Write(m, a, v);
 		}
 	} else {
 		tick(m);
+		if (m->bank == 4 && a >= 0xB000 && a < 0xC000 && m->plus3Ram) {
+			m->diskRam[a & 0xFFF] = v;
+		}
 	}
 }
 
@@ -372,6 +415,8 @@ void electronPower(struct Electron* m) {
 	m->status = INT_POWER;
 	m->toggle = 32;
 	m->start = 0x3000;
+	wd179xSelect(&m->fdc, WD179X_NO_DRIVE, 0);
+	wd179xReset(&m->fdc, &m->drives);
 	for (unsigned i = 0; i < 8; i++) {
 		paletteWrite(m, i, 0xFF);
 	}
@@ -394,6 +439,9 @@ void electronRunFrame(struct Electron* m) {
 		elkCpuStep(m, &m->cpu);
 	}
 	soundSync(m);
+	if (m->plus3) {
+		fdcRun(m);
+	}
 }
 
 // A save state: everything from the processor to the tape's place
@@ -416,7 +464,9 @@ bool electronLoadState(struct Electron* m, const void* in, size_t size) {
 	}
 	memcpy((uint8_t*) m + STATE_FROM, in, STATE_SIZE);
 	elkCpuLoaded(&m->cpu);
-	m->bank &= 15;
+	m->ulaBank &= 15;
+	m->outerBank &= 15;
+	chooseBank(m);
 	for (int i = 0; i < 16; i++) {
 		m->colours[i] &= 7;
 	}
@@ -437,6 +487,10 @@ bool electronLoadState(struct Electron* m, const void* in, size_t size) {
 	if (m->soundAt > m->cycles || m->cycles - m->soundAt > ELK_CLOCK) {
 		m->soundAt = m->cycles;
 	}
+	if (m->fdcAt > m->cycles || m->cycles - m->fdcAt > ELK_CLOCK) {
+		m->fdcAt = m->cycles;
+	}
+	wd179xLoaded(&m->fdc, &m->drives);
 	m->bit = m->bit < 10 ? m->bit : 0;
 	acornTapeLoaded(&m->tapeAt, m->tape);
 	return true;

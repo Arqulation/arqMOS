@@ -25,7 +25,7 @@ static retro_environment_t environ_cb;
 static struct Bbc bbc;
 static struct Electron electron;
 static bool loaded, onTape;
-static bool isElectron;  // the tape's or cartridge's machine is an Electron
+static bool isElectron;  // the game's machine is an Electron
 // A cartridge's ROMs, first the higher bank's. onTape is set with one too: it's without disks
 static uint8_t cartridge[BBCC_ROMS_MOST][BBC_BANK];
 static unsigned cartridgeRoms;
@@ -138,8 +138,9 @@ enum { BUTTONS = sizeof(buttons) / sizeof(*buttons) };
 static int buttonKeys[BUTTONS];
 _Static_assert((int) ELK_WIDTH == BBC_WIDTH && (int) ELK_HEIGHT == BBC_HEIGHT && (int) ELK_MAX_SAMPLES == BBC_MAX_SAMPLES && (int) ELK_SAMPLE_RATE == BBC_SAMPLE_RATE, "one picture and sound for both");
 static bool breakHeld;
-// Frames that Shift is still held for after power on, which starts a disk; and since the drive was last busy
-enum { BOOT_FRAMES = 60, DRIVE_STOPS = 50 };
+// Frames that Shift is still held for after power on, which starts a disk; and since the drive was last busy. The Electron's
+// ADFS only starts one after Break, so there Shift goes down later, with the last SHIFT_FRAMES to go, and then Break
+enum { BOOT_FRAMES = 60, ELECTRON_BOOT_FRAMES = 160, SHIFT_FRAMES = 70, DRIVE_STOPS = 50 };
 static uint8_t bootFrames;
 // A tape's command is typed instead: a key goes down every eighth frame, from this one on. typed counts the frames
 enum { TYPE_FROM = 60, TYPE_EACH = 8, TYPED_MOST = 200 };
@@ -198,7 +199,7 @@ static void descriptors(void) {
 static void protectDisk(void) {
 	struct ArqDisk* const disk = bbc.drives.disk[0];
 	// An .fsd is an original, which had no notch to write by; some look for that
-	bbc.drives.protect[0] = protectOption >= 0 ? protectOption : disk && arqDiskKind(disk) == ARQ_DISK_FSD;
+	bbc.drives.protect[0] = electron.drives.protect[0] = protectOption >= 0 ? protectOption : disk && arqDiskKind(disk) == ARQ_DISK_FSD;
 }
 
 void bbccReadOptions(void) {
@@ -244,6 +245,22 @@ static bool electronOn(void) {
 	for (unsigned i = 0; i < cartridgeRoms; i++) {
 		memcpy(electron.roms.banks[3 - i], cartridge[i], ELK_BANK);
 	}
+	// The Plus 3, with the ROM for the disk's kind. The DFS of the Advanced Plus 4 has its own RAM for what the other keeps at
+	// 0E00 to 18FF, where many disks' programs go, so it's the better one
+	struct ArqDisk* const disk = electron.drives.disk[0];
+	bool const adfs = !disk || arqDiskKind(disk) == ARQ_DISK_ADFS;
+	static const char* const plus3[] = { "electron_plus3.zip", NULL };
+	electron.plus3 = !onTape;
+	static const char* const plus4[] = { "ap34.zip", "ap4.zip", "electron_plus3.zip", NULL };
+	electron.plus3Ram = electron.plus3 && !adfs && romsRead(environ_cb, plus4, "acp1770-dfs-2.20.rom", 0xc42ef768, electron.roms.banks[4], ELK_BANK);
+	if (electron.plus3 && !electron.plus3Ram && !romsRead(environ_cb, plus3, adfs ? "adfs.rom" : "acp_dfs1770_200.rom", adfs ? 0x3289bdc6 : 0x5a3a13c7, electron.roms.banks[4], ELK_BANK)) {
+		struct retro_message message = { "arqMOS: the Electron's disks need electron_plus3.zip in the system folder", 600 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	electron.drives.heads[0] = 2;
+	electron.drives.cylinders = 82;
+	electron.drives.kind = WD179X_1770;
 	electron.plus1 = cartridgeRoms || optionIs(environ_cb, "arq_mos_bbc_plus1", "enabled");
 	static const char* const plus1[] = { "electron_plus1.zip", NULL };
 	uint8_t* const own = electron.roms.banks[12];
@@ -257,9 +274,10 @@ static bool electronOn(void) {
 	}
 	memset(electron.keys, 0, sizeof(electron.keys));
 	electronPower(&electron);
-	bootFrames = 0;
-	typed = cartridgeRoms || optionIs(environ_cb, "arq_mos_bbc_boot", "disabled") ? TYPED_MOST : 0;
-	electronInsertTape(&electron, tapesIn());
+	bool const starts = !optionIs(environ_cb, "arq_mos_bbc_boot", "disabled");
+	bootFrames = starts && !onTape ? ELECTRON_BOOT_FRAMES : 0;
+	typed = starts && onTape && !cartridgeRoms ? 0 : TYPED_MOST;
+	electronInsertTape(&electron, onTape ? tapesIn() : NULL);
 	return true;
 }
 
@@ -319,9 +337,10 @@ static const struct DisksKind acorns = {
 
 static void insertDisk(struct ArqDisk* disk, unsigned side) {
 	(void) side;
-	bbc.drives.disk[0] = disk;
+	bbc.drives.disk[0] = electron.drives.disk[0] = disk;
 	protectDisk();
 	i8271Changed(&bbc.fdc);
+	wd179xChanged(&electron.fdc);
 }
 
 bool bbccIsOurs(const char* path) {
@@ -362,7 +381,7 @@ static void closeMedia(void) {
 		disksClose();
 	}
 	onTape = false;
-	bbc.drives.disk[0] = NULL;
+	bbc.drives.disk[0] = electron.drives.disk[0] = NULL;
 	bbc.tape = NULL;
 	electron.tape = NULL;
 	isElectron = false;
@@ -406,12 +425,14 @@ bool bbccLoad(retro_environment_t environment, const struct retro_game_info* gam
 	static struct TapesGame const tapes = { .extensions = BBCC_TAPES, .others = BBCC_DISKS, .insert = insertTape };
 	isElectron = game && electronNamed(game->path);
 	onTape = tapesOpen(environ_cb, game, &tapes);
-	isElectron &= onTape;
 	if (!onTape && !disksOpen(environ_cb, NULL, game, &how)) {
-		struct retro_message message = { "arqMOS: this isn't a BBC Micro disk or tape it knows", 480 };
+		struct retro_message message = { "arqMOS: this isn't a BBC Micro or Electron disk or tape it knows", 480 };
 		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 		return false;
 	}
+	// (The BBC Micro's controller can't read ADFS's disks)
+	struct ArqDisk* const disk = bbc.drives.disk[0];
+	isElectron |= !onTape && disk && arqDiskKind(disk) == ARQ_DISK_ADFS;
 	return start();
 }
 
@@ -537,7 +558,8 @@ static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 		(state(1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B) ? 2 : 0);
 	if (bootFrames) {
 		bootFrames--;
-		pressed[BK_SHIFT] = true;
+		pressed[BK_SHIFT] |= bootFrames < SHIFT_FRAMES;
+		pressed[BK_BREAK] |= isElectron && bootFrames == BOOT_FRAMES;
 	}
 	if (typed < TYPED_MOST) {
 		typeCommand();
@@ -582,7 +604,7 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 	}
 	unsigned const samples = isElectron ? electron.samples : bbc.samples;
 	const int16_t* const made = isElectron ? electron.sound : bbc.sound;
-	driveIdle = bbc.fdc.busy ? 0 : driveIdle < DRIVE_STOPS ? driveIdle + 1 : DRIVE_STOPS;
+	driveIdle = (isElectron ? electron.fdc.busy : bbc.fdc.busy) ? 0 : driveIdle < DRIVE_STOPS ? driveIdle + 1 : DRIVE_STOPS;
 	if (!onTape) {
 		disksFrame(driveIdle < DRIVE_STOPS);
 	}
@@ -646,7 +668,7 @@ bool bbccLoadState(const void* in, size_t size) {
 	}
 	oskLoad(p, OSK_STATE_SIZE);
 	breakHeld = p[OSK_STATE_SIZE] != 0;
-	bootFrames = p[OSK_STATE_SIZE + 1] < BOOT_FRAMES ? p[OSK_STATE_SIZE + 1] : BOOT_FRAMES;
+	bootFrames = p[OSK_STATE_SIZE + 1] < ELECTRON_BOOT_FRAMES ? p[OSK_STATE_SIZE + 1] : ELECTRON_BOOT_FRAMES;
 	typed = p[OSK_STATE_SIZE + 2] < TYPED_MOST ? p[OSK_STATE_SIZE + 2] : TYPED_MOST;
 	return true;
 }

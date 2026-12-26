@@ -156,8 +156,8 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"again.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_bbc_plus1", "Electron Joystick", NULL,
-		"The Electron's Plus 1, which joysticks and cartridges plug into. Auto: with a cartridge. On: with a tape too, for "
-		"those with a joystick. Applies on Restart.",
+		"The Electron's Plus 1, which joysticks and cartridges plug into. Auto: with a cartridge. On: with a disk or tape "
+		"too, for those with a joystick. Applies on Restart.",
 		NULL, "input", { { "auto", "Auto" }, { "enabled", "On" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_a2_key_up", "D-Pad Up Key", "D-Pad Up", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
 	{ "arq_mos_a2_key_down", "D-Pad Down Key", "D-Pad Down", "The key this also presses on the Apple II.", NULL, "input_keys", { { NULL, NULL } }, "None" },
@@ -219,12 +219,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "media", { { "1", "Game 1" }, { "2", "Game 2" }, { "3", "Game 3" }, { "4", "Game 4" }, { "5", "Game 5" },
 		{ "6", "Game 6" }, { "7", "Game 7" }, { "8", "Game 8" }, { NULL, NULL } }, "1" },
 	{ "arq_mos_bbc_boot", "BBC Micro Auto-Start", "BBC Auto-Start",
-		"Starts the disk as holding Shift does when the BBC Micro is turned on, or types what loads a tape's first program. "
+		"Starts the disk, as holding Shift does when the BBC Micro is turned on, or types what loads a tape's first program. "
 		"Off: it waits for a command. Applies on Restart.",
 		NULL, "media", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_bbc_machine", "BBC Micro or Electron", "Acorn Machine",
-		"The Acorn machine that a .uef tape or a .rom cartridge runs on. Auto: the Electron if a folder or the file has its name in it, or else "
-		"the BBC Micro. Applies on the next load.",
+		"The Acorn machine that a disk, a tape or a cartridge runs on. Auto: the Electron if a folder or the file has its "
+		"name in it, or else the BBC Micro. ADFS disks (.adf, .adm, .adl) are always the Electron's. Applies on the next load.",
 		NULL, "media", { { "auto", "Auto" }, { "bbc", "BBC Micro" }, { "electron", "Electron" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_bbc_tape", "BBC Micro Tape Speed", "BBC Tape Speed",
 		"Fast loads a cassette about eight times as quickly as a real one, which took minutes. A few games' own loaders may "

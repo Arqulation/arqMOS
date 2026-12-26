@@ -9,6 +9,7 @@
 
 // electronrun <os_basic ROM> <frames> [picture.ppm] [keys]: runs an Acorn Electron headless, and prints where it stopped
 // and a hash of every frame and its sound. keys are typed from frame 150 on, one each eight frames (~ is Return, ^ waits).
+// ELKRUN_DISK=file and ELKRUN_DISKROM=file put a Plus 3 in with a disk, which Shift, held at first or with Break, starts.
 // ELKRUN_TAPE=file puts a cassette in and types what starts it, and ELKRUN_FAST=n runs it n times as fast.
 
 static void press(struct Electron* m, char c) {
@@ -85,6 +86,22 @@ int main(int argc, char** argv) {
 	}
 	fclose(f);
 	memcpy(m.roms.banks[11], m.roms.banks[10], ELK_BANK);
+	bool const disk = getenv("ELKRUN_DISK") && getenv("ELKRUN_DISKROM");
+	if (disk) {
+		static uint8_t image[1 << 20];
+		f = fopen(getenv("ELKRUN_DISKROM"), "rb");
+		m.plus3 = f && fread(m.roms.banks[4], 1, ELK_BANK, f) == ELK_BANK;
+		f = fopen(getenv("ELKRUN_DISK"), "rb");
+		m.drives.disk[0] = arqDiskOpenAcorn(image, f ? fread(image, 1, sizeof(image), f) : 0);
+		if (!m.plus3 || !m.drives.disk[0]) {
+			fprintf(stderr, "no disk\n");
+			return 2;
+		}
+		m.drives.heads[0] = 2;
+		m.drives.cylinders = 82;
+		m.drives.kind = WD179X_1770;
+		m.plus3Ram = getenv("ELKRUN_DISKRAM");
+	}
 	electronPower(&m);
 	const char* keys = argc > 4 ? argv[4] : "";
 	// The sound: 16-bit, one channel, 50 kHz
@@ -115,6 +132,15 @@ int main(int argc, char** argv) {
 	for (int n = 0; n < frames; n++) {
 		unsigned const at = n >= 150 ? (unsigned) (n - 150) / 8 : ~0u;
 		press(&m, at < typed && (n - 150) % 8 < 4 ? keys[at] : 0);
+		// ELKRUN_SHIFT=from,to,break: when Shift is held instead, and a frame that Break is pressed in
+		static int from, to = 60, breakAt = -1;
+		if (!n && getenv("ELKRUN_SHIFT")) {
+			sscanf(getenv("ELKRUN_SHIFT"), "%d,%d,%d", &from, &to, &breakAt);
+		}
+		m.keys[13] |= disk && n >= from && n < to ? 8 : 0;
+		if (n == breakAt) {
+			electronBreak(&m);
+		}
 		electronRunFrame(&m);
 		samples += m.samples;
 		for (size_t i = 0; i < sizeof(m.picture); i += 7) {
