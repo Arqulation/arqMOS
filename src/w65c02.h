@@ -19,8 +19,12 @@ struct W65c02 {
 	// As an NMOS 6502 (the Gamate's NCR 65CX02): its decimal flags and timing, decimal mode kept through
 	// interrupts, and JMP ($xxFF)'s page wrap.
 	bool nmos;
+	// Between an interrupt taken (or BRK) and the next RTI
+	bool serving;
 	uint8_t (*read)(void* context, uint16_t address);
 	void (*write)(void* context, uint16_t address, uint8_t data);
+	// What reads an interrupt's or BRK's vector ($FFFE), on a chip that finds it elsewhere; NULL as memory.
+	uint8_t (*readVector)(void* context, uint16_t address);
 	void* context;
 };
 

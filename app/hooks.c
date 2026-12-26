@@ -26,6 +26,10 @@ static uint32_t cheevosConsole(const uint8_t* data, size_t size) {
 		return RC_CONSOLE_UNKNOWN;
 	}
 	bool const gamate = size >= 30 && !memcmp(data + 5, "COPYRIGHT BIT CORPORATION", 25);
+	// (Nor for a GameKing, whose cartridges have their maker's name)
+	if (size >= 0x8000 && !memcmp(data + 0x1A, "GZ Daidaixing", 13)) {
+		return RC_CONSOLE_UNKNOWN;
+	}
 	bool const creativision = size < 0x4000 || size == 0x4800;
 	return gamate || creativision ? RC_CONSOLE_UNKNOWN : RC_CONSOLE_SUPERVISION;
 }

@@ -198,6 +198,12 @@ static int interrupt(struct W65c02* cpu, uint16_t vector, bool brk) {
 	push(cpu, (cpu->p | U | (brk ? B : 0)) & (brk ? 0xff : ~B));
 	// The 65C02 clears decimal mode for the handler; an NMOS 6502 leaves it
 	cpu->p = (uint8_t) ((cpu->p | I) & (cpu->nmos ? 0xff : ~D));
+	cpu->serving = true;
+	if (cpu->readVector) {
+		uint8_t const lo = cpu->readVector(cpu->context, vector);
+		cpu->pc = (uint16_t) (lo | cpu->readVector(cpu->context, (uint16_t) (vector + 1)) << 8);
+		return 7;
+	}
 	cpu->pc = RD(vector) | RD(vector + 1) << 8;
 	return 7;
 }
@@ -206,7 +212,7 @@ void w65c02Reset(struct W65c02* cpu) {
 	cpu->a = cpu->x = cpu->y = 0;
 	cpu->s = 0xfd;
 	cpu->p = (cpu->p | I | U) & ~D;
-	cpu->nmi = cpu->waiting = cpu->stopped = false;
+	cpu->nmi = cpu->waiting = cpu->stopped = cpu->serving = false;
 	cpu->pc = RD(0xfffc) | RD(0xfffd) << 8;
 }
 
@@ -398,6 +404,7 @@ int w65c02Step(struct W65c02* cpu) {
 		cpu->p = (pull(cpu) | U) & ~B;
 		uint8_t lo = pull(cpu);
 		cpu->pc = lo | pull(cpu) << 8;
+		cpu->serving = false;
 		return 6;
 	}
 	case 0x00: cpu->pc++; return interrupt(cpu, 0xfffe, true);

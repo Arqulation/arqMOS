@@ -14,6 +14,7 @@ set(CORE_SOURCES
 	src/supervision/supervision.c
 	src/gamate/gamate.c
 	src/gamate/ay8910.c
+	src/gameking/gameking.c
 	src/creativision/creativision.c
 	src/apple2/apple2.c
 	src/apple2/apple2gs.c
@@ -58,6 +59,8 @@ endif()
 # Headless runner for games and test ROMs
 add_executable(mosrun tests/mosrun.c)
 target_link_libraries(mosrun arq_mos m)
+add_executable(gkrun tests/gkrun.c)
+target_link_libraries(gkrun arq_mos m)
 add_executable(a2run tests/a2run.c)
 target_link_libraries(a2run arq_mos m)
 add_executable(gsrun tests/gsrun.c)

@@ -1,7 +1,7 @@
 # arqMOS
 
 A libretro core, with its own standalone app, for consoles and computers built on MOS Technology's 6502
-family: the Watara Supervision, the Bit Corporation Gamate, the VTech CreatiVision, the Apple II, the
+family: the Watara Supervision, the Bit Corporation Gamate, the TimeTop GameKing, the VTech CreatiVision, the Apple II, the
 Apple IIGS and the BBC Micro. For ARM and x86 handhelds.
 
 arqMOS began as a copy of arqNES, which ran the Supervision and the Gamate beside the NES. Their code
@@ -12,15 +12,15 @@ moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and s
 - **Your own games.** arqMOS comes with no games and doesn't download any. Play only games you own,
   dumped from your own cartridges or bought legally. arqMOS doesn't support or promote piracy.
 - **Nothing is shared in netplay.** Each player needs their own copy of the game, and of the BIOS or
-  ROMs for Gamate, CreatiVision, Apple II and BBC Micro games.
-- **Independent.** arqMOS is not affiliated with or endorsed by Watara, Bit Corporation, VTech, Apple,
-  Acorn or the BBC. The machines' names are their trademarks, and the Gamate and CreatiVision BIOSes and
-  the Apple II's and BBC Micro's ROMs are their makers' copyright.
+  ROMs for Gamate, GameKing, CreatiVision, Apple II and BBC Micro games.
+- **Independent.** arqMOS is not affiliated with or endorsed by Watara, Bit Corporation, TimeTop, VTech, Apple,
+  Acorn or the BBC. The machines' names are their trademarks, and the Gamate, GameKing and CreatiVision BIOSes
+  and the Apple II's and BBC Micro's ROMs are their makers' copyright.
 
 ## What it runs
 
 The console is chosen by the game's file: `.sv` and `.ws` are the Supervision's; a `.bin` is the
-Gamate's when it has the Gamate's header and otherwise the CreatiVision's, as a `.rom` is unless it
+Gamate's or a GameKing's when it has their header (a GameKing's may be a `.gk` or `.gk3` too) and otherwise the CreatiVision's, as a `.rom` is unless it
 has Acorn's header, when it's the BBC Micro's or Electron's; and a disk
 (`.dsk`, `.do`, `.po`, `.nib`, `.woz` or `.2mg`) is the Apple II's, or (`.ssd`, `.dsd` or `.fsd`) the
 BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm`, `.adl` or
@@ -52,6 +52,13 @@ BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm`, `.adl` or
   each at its own pace, smooth for games that wait for each other; or Exact, both
   running half a frame at a time, swapping what they sent and running it again with that, so the games
   play as on the cable and the network only slows them (full speed at a few milliseconds each way).
+- TimeTop GameKing and GameKing 3 games (`.bin`, `.gk` or `.gk3`), with the console's BIOS in the system
+  folder: MAME's `gm218.bin` (loose or in `gameking.zip`) and `gm220.bin` (loose or in `gamekin3.zip`).
+  Its ST2204 (a 65C02 with banking, timers, DMA and an 8-bit DAC, which plays all of its sound), the GameKing's
+  48x32 four-shade LCD, with LCD Palette and LCD Ghosting, and the GameKing 3's 160x160 color one, each
+  pixel colored by the red, green and blue dots around it. The cartridge's header says which console it's
+  for; GameKing Model plays the GameKing's on the GameKing 3. Loading a BIOS by itself plays the
+  games built into it. No game saves.
 - VTech CreatiVision games (`.bin` or `.rom`), with its BIOS in the system folder: MAME's
   `crvision.u20` (loose or in `crvision.zip`) or No-Intro's `[BIOS] CreatiVision - Dick Smith Wizzard
   (Europe, Asia).rom` (loose or zipped), or else the FunVision's (MAME's `funboot.rom` or No-Intro's).
@@ -222,6 +229,7 @@ RetroArch's.
 
 ## Diagnostics
 
+`gkrun <BIOS> <game or -> <frames>` runs a GameKing game headless (its variables are at the top of `tests/gkrun.c`).
 `mosrun <game> [frames]` runs a game headless with no buttons pressed and prints a CRC of the last
 frame's picture and of all the sound: `MOSRUN_BIOS=<file>` gives the Gamate or CreatiVision its BIOS,
 `MOSRUN_NTSC=1` makes the CreatiVision Japan's, and `MOSRUN_PGM=<file>` writes the last frame. `coretest <core> <game>` drives any libretro core and checks
@@ -239,6 +247,8 @@ at the top of `tests/coretest.c`.
   handhelds over Wi-Fi, to about 56 fps at best, and well below on a busy network. Together, which
   runs both Gamates on each device and sends only the buttons through netplay's rollback, plays all of
   them at full speed.
+- GameKing: the ST2204's tone channels aren't played (no game uses them), nor is the cable to a PC that wrote
+  the GameKing 3's flash cartridges there. The LCD's speed isn't known, so it fades only as LCD Ghosting says.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
   tape), and the VDP's colours are the TMS9918A's for both regions.
 - BBC Micro: no saving to tape, second drive, add-on ROMs beside a disk or tape, or mouse, and no BBC Master or its programs.
@@ -253,6 +263,8 @@ Code taken from other projects, each under its own license (see License):
   devices (David Haywood, Peter Wilhelmsen, Kevin Horton; BSD-3-Clause): the Gamate's memory map,
   timer, screen, banking and protection, in `src/gamate/gamate.c`. Its sound is arqNES's AY-3-8910
   (the Sunsoft 5B's, `src/gamate/ay8910.c`), with the AY's own levels and 16-step envelope.
+- **MAME's ST2204 and GameKing drivers** (Peter Trauner, AJR; GPL-2.0-or-later and BSD-3-Clause): the GameKing's
+  registers, timers, interrupts, DMA and color filter, in `src/gameking/gameking.c`.
 - **ares** (ISC): the CreatiVision's SN76489 and TMS9918, ported in arqGEN and shared in Arqulators'
   `snd/sn76489` and `vdp/tms9918`. Its 6502 is arqATR's, in Arqulators' `cpu/m6502`.
 - **RetroArch** (MIT, public domain): libretro-common, the LZMA SDK and rcheevos, in Arqulators'

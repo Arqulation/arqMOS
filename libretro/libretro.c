@@ -9,6 +9,8 @@
 #include "migrate.h"
 #include "supervision/supervision.h"
 #include "gamate/gamate.h"
+#include "gameking/gameking.h"
+#include "roms.h"
 #include "creativision/creativision.h"
 
 #include <file/archive_file.h>
@@ -28,7 +30,7 @@
 // Supervision and the Bit Corporation Gamate, which came from arqNES with their code unchanged, each
 // with its four-shade LCD drawn in a palette and its sound at the console's own rate, played with one
 // pad (two Gamates on a link cable with two); the VTech CreatiVision, with its two joysticks and
-// its keyboard; the Apple II (apple2core.c); and the BBC Micro (bbccore.c).
+// its keyboard; TimeTop's GameKing and GameKing 3; the Apple II (apple2core.c); and the BBC Micro (bbccore.c).
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -56,6 +58,9 @@ static int gmR2Follows = -1, gmSwitchCombo, gmControllerFocus;
 // netplay, means this device joined it (so with Auto its player is 2 even where RetroArch doesn't say)
 static uint32_t gmSessionTag;
 static bool gmJoined;
+// A TimeTop GameKing or GameKing 3 game (src/gameking)
+static struct GameKing gameKing;
+static bool gkLoaded;
 
 // The game loaded (its file name)
 enum { CONTENT_NAME = 256 };
@@ -113,12 +118,16 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"The CreatiVision sold in Europe and Australia, with the TMS9929A at 50 Hz, or Japan's, with the "
 		"TMS9918A at 60 Hz. Changing it restarts the console.",
 		NULL, "system", { { "pal", "Europe and Australia (50 Hz)" }, { "ntsc", "Japan (60 Hz)" }, { NULL, NULL } }, "pal" },
+	{ "arq_mos_gk_model", "GameKing Model", NULL,
+		"Auto: the GameKing or the GameKing 3, as the cartridge says. The GameKing 3 plays the GameKing's too, larger and in "
+		"its colors. Applies when the game is next loaded.",
+		NULL, "system", { { "auto", "Auto" }, { "gameking3", "GameKing 3" }, { NULL, NULL } }, "auto" },
 	{ "arq_mos_sv_palette", "LCD Palette", NULL,
-		"The Supervision's or Gamate's four shades: greys, amber, the Gamate's green, or a Game Boy's screen.",
+		"The Supervision's, Gamate's or GameKing's four shades: greys, amber, the Gamate's green, or a Game Boy's screen.",
 		NULL, "video", { { "Grey", NULL }, { "Game Boy", NULL }, { "Game Boy Pocket", NULL }, { "Game Boy Light", NULL },
 		{ "Amber", NULL }, { "Gamate", NULL }, { NULL, NULL } }, "Grey" },
 	{ "arq_mos_sv_ghosting", "LCD Ghosting", NULL,
-		"Changes fade in over a few frames, as on the Supervision's and Gamate's slow LCDs. Flickering sprites "
+		"Changes fade in over a few frames, as on the handhelds' slow LCDs. Flickering sprites "
 		"need it.",
 		NULL, "video", { { "disabled", "Off" }, { "25", "25%" }, { "half", "50%" }, { "75", "75%" }, { "enabled", "100%" },
 		{ NULL, NULL } }, "disabled" },
@@ -255,7 +264,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 };
 
 static struct retro_core_option_v2_category categories[] = {
-	{ "system", "System", "The Apple II's model, the BBC Micro's disk system and the CreatiVision's region." },
+	{ "system", "System", "The Apple II's and GameKing's models, the BBC Micro's disk system and the CreatiVision's region." },
 	{ "video", "Video", "The handhelds' LCD, and the computers' screens." },
 	{ "audio", "Audio", "The CreatiVision's sound chip." },
 	{ "input", "Input", "Turbo, the D-pad and the on-screen keyboards." },
@@ -343,7 +352,7 @@ void retro_get_system_info(struct retro_system_info* info) {
 	// RetroArch unpacks archives itself, so achievements identify the game inside; a frontend that
 	// hands over a whole archive still has it opened here
 	info->library_name = "arqMOS";
-	info->valid_extensions = "sv|ws|bin|rom|" A2C_DISKS "|" BBCC_DISKS "|" BBCC_TAPES "|m3u";
+	info->valid_extensions = "sv|ws|bin|rom|gk|gk3|" A2C_DISKS "|" BBCC_DISKS "|" BBCC_TAPES "|m3u";
 	info->need_fullpath = false;
 	info->block_extract = false;
 }
@@ -368,6 +377,14 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 		info->timing.sample_rate = CRV_SOUND_RATE;
 		return;
 	}
+	if (gkLoaded) {
+		// Both have a 3:2 screen
+		unsigned const width = gameKing.three ? GK3_WIDTH : GK_WIDTH, height = gameKing.three ? GK3_HEIGHT : GK_HEIGHT;
+		info->geometry = (struct retro_game_geometry) { width, height, width, height, 1.5f };
+		info->timing.fps = GK_FPS;
+		info->timing.sample_rate = (double) gameKing.clock / GK_SOUND_DIVIDER;
+		return;
+	}
 	if (gmLoaded) {
 		info->geometry = (struct retro_game_geometry) { gamateWidth(), gamateHeight(), 2 * GM_WIDTH, 2 * GM_HEIGHT,
 			(float) gamateWidth() / gamateHeight() };
@@ -383,7 +400,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 // Shows only the options that do something for the game loaded, with the other options' values.
 // Without a game, all of them.
 static bool showOptions(void) {
-	bool const any = !svLoaded && !gmLoaded && !crvLoaded && !a2cLoaded() && !bbccLoaded();
+	bool const any = !svLoaded && !gmLoaded && !gkLoaded && !crvLoaded && !a2cLoaded() && !bbccLoaded();
 	bool const channels = optionIs(environ_cb, "arq_mos_channel_selection", "On");
 	for (const struct retro_core_option_v2_definition* d = optionDefinitions; d->key; d++) {
 		bool const svChannel = !strncmp(d->key, "arq_mos_channel_sv_", 19), gmChannel = !strncmp(d->key, "arq_mos_channel_gm_", 19);
@@ -392,14 +409,16 @@ static bool showOptions(void) {
 		if (svChannel || gmChannel || crvChannel) {
 			show = channels && (any || (svChannel && svLoaded) || (gmChannel && gmLoaded) || (crvChannel && crvLoaded));
 		} else if (!strcmp(d->key, "arq_mos_sv_palette") || !strcmp(d->key, "arq_mos_sv_ghosting")) {
-			show = any || svLoaded || gmLoaded;
+			show = any || svLoaded || gmLoaded || (gkLoaded && !gameKing.three);
+		} else if (!strcmp(d->key, "arq_mos_gk_model")) {
+			show = any || gkLoaded;
 		} else if (!strncmp(d->key, "arq_mos_a2_", 11)) {
 			show = any || a2cLoaded();
 		} else if (!strncmp(d->key, "arq_mos_bbc_", 12)) {
 			show = any || bbccLoaded();
 		} else if (!strcmp(d->key, "arq_mos_turbo_period") || !strcmp(d->key, "arq_mos_opposing") || !strcmp(d->key, "arq_mos_left_stick_dpad") ||
 			!strcmp(d->key, "arq_mos_channel_selection")) {
-			show = !a2cLoaded() && !bbccLoaded();
+			show = !a2cLoaded() && !bbccLoaded() && (!gkLoaded || strcmp(d->key, "arq_mos_channel_selection"));
 		} else if (!strcmp(d->key, "arq_mos_crv_region") || !strcmp(d->key, "arq_mos_crv_clicks")) {
 			show = any || crvLoaded;
 		} else if (!strcmp(d->key, "arq_mos_sv_game")) {
@@ -438,6 +457,10 @@ void retro_reset(void) {
 	if (svLoaded) {
 		svReset(&supervision);
 		svShowGame();
+		return;
+	}
+	if (gkLoaded) {
+		gkReset(&gameKing);
 		return;
 	}
 	if (gmLoaded) {
@@ -782,6 +805,47 @@ static void runSupervision(void) {
 		audio_batch_cb(supervision.sound, supervision.soundFrames);
 	}
 	showLcd(supervision.picture, SV_WIDTH, SV_HEIGHT, NULL);
+}
+
+// A GameKing frame: the pad's buttons as its, Start and Select the other way round on the GameKing 3
+static void runGameKing(void) {
+	input_poll_cb();
+	turboFrame++;
+	readFastForward();
+	bool updated = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		readInputOptions();
+		readSupervisionOptions();
+	}
+	uint8_t const pad = readPad(0);
+	uint8_t buttons = 0;
+	static const uint8_t to[8] = { GK_A, GK_B, GK_SELECT, GK_START, GK_UP, GK_DOWN, GK_LEFT, GK_RIGHT };
+	for (int i = 0; i < 8; i++) {
+		buttons |= pad >> i & 1 ? to[i] : 0;
+	}
+	if (gameKing.three) {
+		buttons = (uint8_t) ((buttons & ~3) | (buttons & 1) << 1 | (buttons >> 1 & 1));
+	}
+	handheldCheatsApply();
+	gkRunFrame(&gameKing, buttons);
+	static int16_t stereo[2 * sizeof(gameKing.sound) / sizeof(*gameKing.sound)];
+	for (int i = 0; i < gameKing.soundFrames; i++) {
+		stereo[2 * i] = stereo[2 * i + 1] = gameKing.sound[i];
+	}
+	audio_batch_cb(stereo, (size_t) gameKing.soundFrames);
+	if (!gameKing.three) {
+		showLcd(gameKing.picture, GK_WIDTH, GK_HEIGHT, NULL);
+		return;
+	}
+	int av = RETRO_AV_ENABLE_VIDEO;
+	bool dupe = false;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & RETRO_AV_ENABLE_VIDEO) &&
+		environ_cb(RETRO_ENVIRONMENT_GET_CAN_DUPE, &dupe) && dupe) {
+		video_cb(NULL, GK3_WIDTH, GK3_HEIGHT, GK3_WIDTH * sizeof(uint16_t));
+		return;
+	}
+	gkColors(&gameKing, video);
+	video_cb(video, GK3_WIDTH, GK3_HEIGHT, GK3_WIDTH * sizeof(uint16_t));
 }
 
 // A Gamate's buttons: the pad's as the Gamate's, as for the Supervision, from the controller that
@@ -1244,6 +1308,8 @@ void retro_run(void) {
 	}
 	if (svLoaded) {
 		runSupervision();
+	} else if (gkLoaded) {
+		runGameKing();
 	} else if (gmLoaded) {
 		runGamate();
 	}
@@ -1294,7 +1360,7 @@ static void* archiveRead(const char* archive, const char* name, size_t* size) {
 
 // The game's file name inside the archive becomes the content's name, which says what it is
 static bool unpackArchive(const char* path, const uint8_t** data, size_t* size) {
-	struct string_list* games = file_archive_get_file_list(path, "sv|ws|bin|rom");
+	struct string_list* games = file_archive_get_file_list(path, "sv|ws|bin|rom|gk|gk3");
 	if (games && games->size) {
 		size_t chosen = 0;
 		for (size_t i = games->size; i-- > 0;) {
@@ -1645,10 +1711,46 @@ static bool loadGamate(const uint8_t* data, size_t size) {
 	return true;
 }
 
+// The GameKings' BIOSes, by MAME's names
+enum { GK_BIOS_CRC = 0x5a1ade3d, GK3_BIOS_CRC = 0x1dc43bd5 };
+
+// A GameKing cartridge, or a BIOS by itself for the games built into it (console 1 or 3)
+static bool loadGameKing(const uint8_t* data, size_t size, int console, bool alone) {
+	bool const three = console == 3 || (!alone && optionIs(environ_cb, "arq_mos_gk_model", "gameking3"));
+	static const char* const sets[2][2] = { { "gameking.zip", NULL }, { "gamekin3.zip", NULL } };
+	uint8_t* bios = malloc(GK_BIOS_SIZE);
+	if (!bios) {
+		return false;
+	}
+	if (alone) {
+		memcpy(bios, data, GK_BIOS_SIZE);
+	} else if (!romsRead(environ_cb, sets[three], three ? "gm220.bin" : "gm218.bin", three ? GK3_BIOS_CRC : GK_BIOS_CRC, bios, GK_BIOS_SIZE)) {
+		free(bios);
+		struct retro_message message = { three ? "arqMOS: the GameKing 3 needs its BIOS in the system folder: gamekin3.zip or gm220.bin"
+			: "arqMOS: the GameKing needs its BIOS in the system folder: gameking.zip or gm218.bin", 480 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	bool const ok = gkLoad(&gameKing, three, bios, data, alone ? 0 : size);
+	free(bios);
+	if (!ok) {
+		struct retro_message message = { "arqMOS: this GameKing game couldn't be loaded", 360 };
+		environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+		return false;
+	}
+	gkLoaded = true;
+	svLevelsSet = false;
+	readInputOptions();
+	readSupervisionOptions();
+	showOptions();
+	return true;
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	netplaySeen = false;
 	svLoaded = false;
 	gmLoaded = false;
+	gkLoaded = false;
 	crvLoaded = false;
 	handheldCheatCount = 0;
 	if (!game || (!game->data && !game->path)) {
@@ -1683,6 +1785,13 @@ bool retro_load_game(const struct retro_game_info* game) {
 	// Gamate's, as No-Intro and MAME's lists have them, when it has the Gamate's header, and otherwise a
 	// CreatiVision's (a whole cartridge or one of its chips), as a .rom is that isn't Acorn's
 	const char* dot = strrchr(contentName, '.');
+	// A GameKing's cartridge says so in its header, whatever its extension; its BIOS plays the games built into it
+	uint32_t const crc = size == GK_BIOS_SIZE ? (uint32_t) crc32(0, data, (uInt) size) : 0;
+	bool const gkBios = crc == GK_BIOS_CRC || crc == GK3_BIOS_CRC;
+	int const gk = gkBios ? (crc == GK3_BIOS_CRC ? 3 : 1) : gkCartridge(data, size);
+	if (gk || (dot && (!strcasecmp(dot, ".gk") || !strcasecmp(dot, ".gk3")))) {
+		return loadGameKing(data, size, gk ? gk : strcasecmp(dot, ".gk3") ? 1 : 3, gkBios);
+	}
 	if (dot && (!strcasecmp(dot, ".sv") || !strcasecmp(dot, ".ws"))) {
 		return loadSupervision(data, size);
 	}
@@ -1698,7 +1807,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 		}
 		return loadGamate(data, size);
 	}
-	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz, a BBC Micro disk, tape or ROM a .ssd, .dsd, .fsd, .uef or .rom", 360 };
+	struct retro_message message = { "arqMOS: a Supervision game is a .sv or .ws, a Gamate, GameKing or CreatiVision game a .bin, an Apple II disk a .dsk, .nib or .woz, a BBC Micro disk, tape or ROM a .ssd, .dsd, .fsd, .uef or .rom", 360 };
 	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 	return false;
 }
@@ -1719,6 +1828,10 @@ void retro_unload_game(void) {
 		gmUnload(&gamate);
 		gmUnload(&gamateTwo);
 		gmLoaded = false;
+	}
+	if (gkLoaded) {
+		gkUnload(&gameKing);
+		gkLoaded = false;
 	}
 	if (svLoaded) {
 		svUnload(&supervision);
@@ -1746,6 +1859,9 @@ size_t retro_serialize_size(void) {
 	}
 	if (svLoaded) {
 		return svStateSize();
+	}
+	if (gkLoaded) {
+		return gkStateSize();
 	}
 	if (gmLoaded) {
 		return 2 * gmStateSize() + sizeof(gmSessionTag);
@@ -1775,6 +1891,13 @@ bool retro_serialize(void* data, size_t size) {
 		svSave(&supervision, data);
 		return true;
 	}
+	if (gkLoaded) {
+		if (size < gkStateSize()) {
+			return false;
+		}
+		gkSave(&gameKing, data);
+		return true;
+	}
 	if (gmLoaded) {
 		if (size < 2 * gmStateSize() + sizeof(gmSessionTag)) {
 			return false;
@@ -1801,6 +1924,9 @@ bool retro_unserialize(const void* data, size_t size) {
 	}
 	if (svLoaded) {
 		return svLoadState(&supervision, data, size);
+	}
+	if (gkLoaded) {
+		return gkLoadState(&gameKing, data, size);
 	}
 	if (gmLoaded) {
 		if (size < 2 * gmStateSize() + sizeof(gmSessionTag) || !gmLoadState(&gamate, data, gmStateSize()) ||
@@ -1870,6 +1996,11 @@ static void handheldCheatsApply(void) {
 			if (a < 0x1000) {
 				creativision.m.ram[a & 0x3ff] = handheldCheats[i].value;
 			}
+		} else if (gkLoaded) {
+			// (Its RAM is from $80, after the registers)
+			if (a >= 0x80 && a - 0x80u < sizeof(gameKing.m.ram)) {
+				gameKing.m.ram[a - 0x80] = handheldCheats[i].value;
+			}
 		} else if (a < 0x2000) {
 			if (svLoaded) {
 				supervision.m.ram[a] = handheldCheats[i].value;
@@ -1905,6 +2036,9 @@ void* retro_get_memory_data(unsigned id) {
 	if (svLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? supervision.m.ram : id == RETRO_MEMORY_VIDEO_RAM ? supervision.m.vram : NULL;
 	}
+	if (gkLoaded) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? gameKing.m.ram : NULL;
+	}
 	if (gmLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? gamate.m.ram : id == RETRO_MEMORY_VIDEO_RAM ? gamate.m.vram : NULL;
 	}
@@ -1923,6 +2057,9 @@ size_t retro_get_memory_size(unsigned id) {
 	}
 	if (svLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(supervision.m.ram) : id == RETRO_MEMORY_VIDEO_RAM ? sizeof(supervision.m.vram) : 0;
+	}
+	if (gkLoaded) {
+		return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(gameKing.m.ram) : 0;
 	}
 	if (gmLoaded) {
 		return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(gamate.m.ram) : id == RETRO_MEMORY_VIDEO_RAM ? sizeof(gamate.m.vram) : 0;
