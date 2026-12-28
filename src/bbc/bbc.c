@@ -1150,6 +1150,7 @@ bool bbcLoadState(struct Bbc* m, const void* in, size_t size) {
 		return false;
 	}
 	memcpy((uint8_t*) m + STATE_FROM, in, bbcStateSize(m));
+	m->cycles &= UINT64_MAX >> 2;  // (what's added to it never comes round to 0)
 	if (m->isMaster) {
 		masterCpuLoaded(&m->cpu);
 		wd179xLoaded(&m->master.fdc, &m->masterDrives);

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "apple2gs.h"
 
+#include <stddef.h>
 #include <string.h>
 
 // The one that's running: w65816.inc's functions take no machine
@@ -1423,12 +1424,64 @@ void gsSave(const struct Apple2Gs* machine, void* out) {
 	memcpy(out, &machine->m, sizeof(machine->m));
 }
 
+static int32_t within(int32_t v, int32_t most) {
+	return v < -most ? -most : v > most ? most : v;
+}
+
+// A state from a file or a netplay host may hold anything: what's used as an index, a count or a switch is brought into range
+// (no change to one this core saved)
+static void loaded(void) {
+	struct GsMachine* m = &gs->m;
+#define AT(name) offsetof(struct GsMachine, name)
+	static const size_t switched[] = {
+		AT(store80), AT(auxRead), AT(auxWrite), AT(auxZero), AT(internal), AT(slot3), AT(columns80), AT(altChars), AT(text), AT(mixed),
+		AT(page2), AT(hires), AT(dhires), AT(cardRead), AT(cardWrite), AT(cardPrewrite), AT(cardBank2), AT(mouseFull), AT(mouseSecond),
+		AT(cpu.c), AT(cpu.zf), AT(cpu.i), AT(cpu.df), AT(cpu.xf), AT(cpu.m), AT(cpu.vf), AT(cpu.n), AT(cpu.e), AT(cpu.irq), AT(cpu.wai), AT(cpu.stp),
+	};
+#undef AT
+	for (size_t i = 0; i < sizeof(switched) / sizeof(*switched); i++) {
+		uint8_t* const at = (uint8_t*) m + switched[i];
+		*at = *at != 0;
+	}
+	m->cpu.z.w = 0;
+	m->line %= A2_LINES;
+	m->clock %= 2 * GS_LINE_CLOCKS;
+	m->refresh = m->refresh < 3 * GS_LINE_CLOCKS ? m->refresh : 0;
+	m->irq &= IRQ_FRAME | IRQ_QUARTER | IRQ_SECOND | IRQ_LINE | IRQ_KEYS | IRQ_SOUND;
+	m->clockStep &= 3;
+	if (m->adbNeeds > sizeof(m->adbIn) || m->adbGot >= m->adbNeeds) {
+		m->adbNeeds = 0;
+	}
+	m->adbOutCount = m->adbOutCount <= sizeof(m->adbOut) ? m->adbOutCount : 0;
+	m->keyLast &= 127;
+	m->mouseDown = m->mouseDown != 0;
+	for (int i = 0; i < 2; i++) {
+		m->mouseMoves[i] = within(m->mouseMoves[i], 1 << 20);
+		// (32 voices at their loudest, and what a sample then comes to)
+		m->voicesLevel[i] = within(m->voicesLevel[i], GS_VOICES * 128 * 255);
+		m->soundSum[i] = within(m->soundSum[i], GS_SAMPLE_CLOCKS * (GS_VOICES * 128 * 255 / 8 + 6000));
+		m->soundRest[i] = within(m->soundRest[i], 1024 * (GS_VOICES * 128 * 255 / 8 + 6000));
+		m->drives[i].track = m->drives[i].track < 80 ? m->drives[i].track : 0;
+	}
+	for (int i = 0; i < GS_VOICES; i++) {
+		uint8_t* const at = (uint8_t*) &m->voices[i].irq;
+		*at = *at != 0;
+	}
+	m->voicesOn &= GS_VOICES - 1;
+	m->voicesAt = m->voicesAt - 1 < 16u * (GS_VOICES + 2) ? m->voicesAt : 1;
+	m->soundAt = m->soundAt <= GS_LINE_CLOCKS ? m->soundAt : 0;
+	m->soundGot = m->soundGot < GS_SAMPLE_CLOCKS ? m->soundGot : 0;
+	m->diskAt = m->diskAt <= GS_LINE_CLOCKS ? m->diskAt : 0;
+	m->diskPart %= 630;
+	mapMemory();
+}
+
 bool gsLoadState(struct Apple2Gs* machine, const void* in, size_t size) {
 	if (size != sizeof(machine->m)) {
 		return false;
 	}
 	gs = machine;
 	memcpy(&machine->m, in, size);
-	mapMemory();
+	loaded();
 	return true;
 }
