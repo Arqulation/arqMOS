@@ -129,6 +129,10 @@ struct Apple2 {
 	bool lineDouble;                           // its dots start half a byte early, as 80 columns' do
 	uint8_t picture[A2_WIDTH * A2_HEIGHT];     // each dot a colour, 0 to 15
 	bool monochrome;                           // a monochrome screen: the dots themselves, colours 0 and 15
+	// The video, the sound and the disk wait until something needs them: the cycles they're behind, those to the next thing
+	// that may happen by itself, and the 128 bytes that the line being drawn is in. None is behind between frames
+	uint32_t behind, event;
+	uint32_t shown;
 	bool lineColor;                            // the line has a colour burst
 	bool frameDone;
 	int16_t sound[2 * 2048];

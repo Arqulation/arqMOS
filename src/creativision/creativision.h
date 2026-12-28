@@ -87,6 +87,7 @@ struct Creativision {
 	uint8_t view[0x8000];
 	// What the VDP draws on: its lines with their border (the last a spare row for lines not shown)
 	uint8_t canvas[(CRV_HEIGHT + 1) * TMS9918_DOTS];
+	int64_t vdpDue;  // how far behind the VDP may be before it has to run
 	// The frame's picture (each dot a colour, 0 to 15) and sound (stereo pairs)
 	uint8_t picture[CRV_WIDTH * CRV_HEIGHT];
 	int16_t sound[2 * 1024];

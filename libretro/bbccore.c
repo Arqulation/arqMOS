@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "bbccore.h"
+#include "colors.h"
 
 #include "bbc/bbc.h"
 #include "disks.h"
@@ -31,7 +32,7 @@ static bool isElectron;  // the game's machine is an Electron
 // A cartridge's ROMs, first the higher bank's. onTape is set with one too: it's without disks
 static uint8_t cartridge[BBCC_ROMS_MOST][BBC_BANK];
 static unsigned cartridgeRoms;
-static uint16_t colors[8];
+static uint16_t colors[16];
 static uint16_t video[BBC_WIDTH * BBC_HEIGHT];
 
 // --- Keys, by the number the BBC has for each: its row in the high digit, its column in the low
@@ -727,9 +728,7 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 		return;
 	}
 	const uint8_t* const from = isElectron ? electron.picture[0] : bbc.picture[0];
-	for (unsigned i = 0; i < BBC_WIDTH * BBC_HEIGHT; i++) {
-		video[i] = colors[from[i] & 7];
-	}
+	colorsPut(video, from, BBC_WIDTH * BBC_HEIGHT, colors);
 	oskDraw(video, BBC_WIDTH, BBC_WIDTH, BBC_HEIGHT);
 	show(video, BBC_WIDTH, BBC_HEIGHT, BBC_WIDTH * sizeof(uint16_t));
 }

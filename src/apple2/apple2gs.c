@@ -1122,48 +1122,55 @@ static unsigned charDots(uint8_t value, unsigned row) {
 	return ~gs->chars[code << 3 | row] & 0x7F;
 }
 
-// A line of the IIe's picture, 560 dots
+// Seven bits' dots, lowest first: once each, and twice; and the sixteen colours
+static uint8_t dotsOnce[128][8], dotsTwice[128][16];
+static uint32_t gsColors[16];
+
+static void makeTables(void) {
+	for (unsigned v = 0; v < 128; v++) {
+		for (unsigned i = 0; i < 7; i++) {
+			dotsTwice[v][2 * i] = dotsTwice[v][2 * i + 1] = dotsOnce[v][i] = v >> i & 1;
+		}
+	}
+	for (unsigned i = 0; i < 16; i++) {
+		gsColors[i] = gsColor(i);
+	}
+}
+
+// A line of the IIe's picture, 560 dots. (Each byte's are written with a few more, which the next byte's replace)
 static void oldLine(unsigned line, uint32_t* out) {
 	const struct GsMachine* m = &gs->m;
 	bool const text = m->text || (m->mixed && line >= 160), twice = m->columns80 && (text || m->dhires);
 	bool const graphics = !text && m->hires;
 	unsigned const row = (line >> 3 & 7) << 7 | (line >> 6) * 40;
 	unsigned const from = row + (m->page2 && !m->store80 ? graphics ? 0x4000 : 0x800 : graphics ? 0x2000 : 0x400) + (graphics ? (line & 7) << 10 : 0);
-	uint8_t dots[A2_WIDTH + 4] = { 0 };
+	uint8_t dots[A2_WIDTH + 4];
 	for (unsigned x = 0; x < 40; x++) {
 		uint8_t const value = m->slow[0][from + x], aux = m->slow[1][from + x];
 		uint8_t* const to = dots + x * 14;
-		unsigned bits = 0;
-		if (text) {
-			unsigned const main = charDots(value, line & 7);
+		if (text || (graphics && twice)) {
+			unsigned const main = text ? charDots(value, line & 7) : value & 0x7F;
 			if (twice) {
-				bits = charDots(aux, line & 7) | main << 7;
+				memcpy(to, dotsOnce[text ? charDots(aux, line & 7) : aux & 0x7F], 8);
+				memcpy(to + 7, dotsOnce[main], 8);
 			} else {
-				for (unsigned i = 0; i < 7; i++) {
-					bits |= (main >> i & 1) * 3u << 2 * i;
-				}
+				memcpy(to, dotsTwice[main], 16);
 			}
-		} else if (graphics && twice) {
-			bits = (aux & 0x7F) | (value & 0x7Fu) << 7;
+		} else if (graphics && value & 0x80) {
+			to[0] = x ? to[-1] : 0;
+			memcpy(to + 1, dotsTwice[value & 0x7F], 15);
 		} else if (graphics) {
-			for (unsigned i = 0; i < 7; i++) {
-				bits |= (value >> i & 1) * 3u << 2 * i;
-			}
-			if (value & 0x80) {
-				bits = (bits << 1 & 0x3FFF) | (x ? to[-1] : 0);
-			}
+			memcpy(to, dotsTwice[value], 16);
 		} else {
 			unsigned const main = line & 4 ? value >> 4 : value & 15, other = line & 4 ? aux >> 4 : aux & 15;
 			for (unsigned i = 0; i < 14; i++) {
-				bits |= ((twice && i < 7 ? other : main) >> ((x * 14 + i) & 3) & 1) << i;
+				to[i] = (twice && i < 7 ? other : main) >> ((x * 14 + i) & 3) & 1;
 			}
 		}
-		for (unsigned i = 0; i < 14; i++) {
-			to[i] = bits >> i & 1;
-		}
 	}
+	dots[A2_WIDTH] = 0;
 	if (text) {
-		uint32_t const colors[2] = { gsColor(m->textColor), gsColor(m->textColor >> 4) };
+		uint32_t const colors[2] = { gsColors[m->textColor & 15], gsColors[m->textColor >> 4 & 15] };
 		for (unsigned x = 0; x < A2_WIDTH; x++) {
 			out[x] = colors[dots[x]];
 		}
@@ -1180,7 +1187,7 @@ static void oldLine(unsigned line, uint32_t* out) {
 	for (unsigned x = 0; x < A2_WIDTH; x++) {
 		unsigned const next = (x + 1 + phase) & 3;
 		window = (window & ~(1u << next)) | (unsigned) dots[x + 1] << next;
-		out[x] = gsColor(window);
+		out[x] = gsColors[window];
 	}
 }
 
@@ -1385,6 +1392,7 @@ static void reset(void) {
 }
 
 void gsPower(struct Apple2Gs* machine) {
+	makeTables();
 	gs = machine;
 	uint8_t battery[256];
 	uint32_t const seconds = gs->m.seconds;

@@ -44,12 +44,27 @@ static void paletteWrite(struct Electron* m, unsigned n, uint8_t v) {
 	// Two registers for each four colours: a colour's red, green and blue are scattered over them, and are on when 0
 	static const uint8_t first[4] = { 0, 4, 5, 1 };
 	m->palette[n] = v;
+	m->tilesStale = true;
 	unsigned const low = ~m->palette[n & 6], high = ~m->palette[n | 1];
 	uint8_t* const c = &m->colours[first[n >> 1]];
 	c[0] = (uint8_t) ((high & 1) | (high >> 4 & 1) << 1 | (low >> 4 & 1) << 2);
 	c[2] = (uint8_t) ((high >> 1 & 1) | (high >> 5 & 1) << 1 | (low >> 5 & 1) << 2);
 	c[8] = (uint8_t) ((high >> 2 & 1) | (low >> 2 & 1) << 1 | (low >> 6 & 1) << 2);
 	c[10] = (uint8_t) ((high >> 3 & 1) | (low >> 3 & 1) << 1 | (low >> 7 & 1) << 2);
+}
+
+static __attribute__((noinline)) void tileMake(struct Electron* m, uint8_t byte) {
+	if (m->tilesStale) {
+		memset(m->tileMade, 0, sizeof(m->tileMade));
+		m->tilesStale = false;
+	}
+	unsigned const bits = modes[mode(m)].bits, wide = mode(m) >> 2 & 1;
+	unsigned const mask = bits == 1 ? 8 : bits == 2 ? 10 : 15, dots = bits << wide;
+	for (unsigned x = 0; x < 8u << wide; x++) {
+		unsigned const data = (unsigned) byte << (x / dots);
+		m->tiles[byte][x] = m->colours[((data >> 4 & 8) | (data >> 3 & 4) | (data >> 2 & 2) | (data >> 1 & 1)) & mask];
+	}
+	m->tileMade[byte] = true;
 }
 
 // Draws the line as far as the beam has got
@@ -72,14 +87,12 @@ static void draw(struct Electron* m) {
 			a -= now->size;
 		}
 		// (A byte of a mode with 40 to a line takes two cycles)
-		unsigned const mask = now->bits == 1 ? 8 : now->bits == 2 ? 10 : 15, dots = now->bits << wide;
-		unsigned data = m->ram[a] << (wide && (i & 1) ? 8 / dots : 0);
-		for (unsigned x = 0; x < 8; x += dots) {
-			unsigned const c = (data >> 4 & 8) | (data >> 3 & 4) | (data >> 2 & 2) | (data >> 1 & 1);
-			memset(out, m->colours[c & mask], dots);
-			out += dots;
-			data <<= 1;
+		uint8_t const byte = m->ram[a];
+		if (m->tilesStale | !m->tileMade[byte]) {
+			tileMake(m, byte);
 		}
+		memcpy(out, m->tiles[byte] + (wide ? 8 * (i & 1) : 0), 8);
+		out += 8;
 	}
 	memcpy(top + ELK_WIDTH, top, 8 * (to - from));
 }
@@ -285,6 +298,7 @@ static void ulaWrite(struct Electron* m, unsigned a, uint8_t v) {
 		soundSync(m);
 		unsigned const before = cassette(m);
 		m->control = v;
+		m->tilesStale = true;
 		if (cassette(m) != before) {
 			m->bit = m->ones = 0;
 			if (cassette(m) == TAPE_OUT) {
@@ -470,6 +484,7 @@ bool electronLoadState(struct Electron* m, const void* in, size_t size) {
 	for (int i = 0; i < 16; i++) {
 		m->colours[i] &= 7;
 	}
+	m->tilesStale = true;
 	m->start &= 0x7FC0;
 	m->row &= 0x7FFF;
 	m->rowLine %= 10;

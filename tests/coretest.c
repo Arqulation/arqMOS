@@ -162,6 +162,8 @@ static void dumpFrame(const void* data, unsigned width, unsigned height, size_t 
 	fclose(f);
 }
 
+static bool benching;
+
 static void video(const void* data, unsigned width, unsigned height, size_t pitch) {
 	static int dumpAt = -1;
 	if (dumpAt < 0) {
@@ -172,8 +174,8 @@ static void video(const void* data, unsigned width, unsigned height, size_t pitc
 	}
 	frameWidth = width;
 	frameHeight = height;
-	// A repeat of the last picture
-	if (!data) {
+	// A repeat of the last picture, or one only being timed
+	if (!data || benching) {
 		return;
 	}
 	for (unsigned y = 0; y < height; y++) {
@@ -194,7 +196,9 @@ static size_t audioBatch(const int16_t* data, size_t frames) {
 	if (pcm && dumpingSound) {
 		fwrite(data, 4, frames, pcm);
 	}
-	audioHash = crc32(audioHash, (const uint8_t*) data, frames * 4);
+	if (!benching) {
+		audioHash = crc32(audioHash, (const uint8_t*) data, frames * 4);
+	}
 	audioFrames += frames;
 	return frames;
 }
@@ -386,6 +390,7 @@ int main(int argc, char** argv) {
 	// CORETEST_BENCH=frames: just the time retro_run takes for that many frames
 	if (getenv("CORETEST_BENCH")) {
 		int frames = atoi(getenv("CORETEST_BENCH"));
+		benching = true;
 		struct timespec t0, t1;
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 		for (frame = 0; frame < (unsigned) frames; frame++) {

@@ -33,6 +33,7 @@ static void masterWrite(struct Bbc* m, uint16_t a, uint8_t v);
 #include "sn76489.inc"
 
 enum { LATCH_SOUND = 0x01, LATCH_SCAN = 0x08 };
+#define NEVER UINT64_MAX
 
 static uint8_t systemAIn(struct Bbc* m);
 static uint8_t systemBIn(struct Bbc* m);
@@ -60,13 +61,15 @@ static void systemBOut(struct Bbc* m, uint8_t v);
 // The VIAs run in one go, up to the next thing they do or are asked
 
 static void viaSync(struct Bbc* m) {
-	int const cycles = m->viaSpan - m->viaDue;
+	uint64_t const now = (m->cycles >> 1) - m->early;
+	int const cycles = (int) (now - m->viaAt);
 	if (cycles) {
 		bbcSystemRun(m, &m->system, cycles);
 		bbcUserRun(m, &m->user, cycles);
 	}
 	// Whatever changes now is seen on the 1 MHz clock's next cycle, unless viaPlan says sooner
-	m->viaSpan = m->viaDue = 1;
+	m->viaAt = now;
+	m->viaSpan = 1;
 }
 
 static bool serialIrq(const struct BbcSerial* s) {
@@ -79,7 +82,7 @@ static void interrupts(struct Bbc* m) {
 
 static void viaPlan(struct Bbc* m) {
 	int const a = bbcSystemNextEvent(&m->system), b = bbcUserNextEvent(&m->user);
-	m->viaSpan = m->viaDue = a < b ? a < 0x10000 ? a : 0x10000 : b < 0x10000 ? b : 0x10000;
+	m->viaSpan = a < b ? a < 0x10000 ? a : 0x10000 : b < 0x10000 ? b : 0x10000;
 	interrupts(m);
 }
 
@@ -154,6 +157,28 @@ static uint8_t systemBIn(struct Bbc* m) {
 	return 0xCF | (~m->fire & 3) << 4;
 }
 
+// The scan goes on to the next column each cycle of 1 MHz
+static void keySync(struct Bbc* m) {
+	uint64_t const now = m->cycles >> 1;
+	if (m->latch & LATCH_SCAN) {
+		m->keyColumn = (m->keyColumn + (now - m->keyAt)) & 15;
+	}
+	m->keyAt = now;
+}
+
+// When it next finds a key, or none after one
+static void keyPlan(struct Bbc* m) {
+	m->keyNext = NEVER;
+	if (m->latch & LATCH_SCAN && m->keyHeld | m->keyLevel) {
+		for (unsigned i = 1; i <= 16; i++) {
+			if (!!(m->keys[(m->keyColumn + i) & 15] & 0xFE) != m->keyLevel) {
+				m->keyNext = (m->keyAt + i) << 1;
+				break;
+			}
+		}
+	}
+}
+
 static void keyLine(struct Bbc* m) {
 	// Any key of the column, but for the first row's (Shift, Ctrl and the start-up links), raises CA2
 	uint8_t const column = m->latch & LATCH_SCAN ? m->keyColumn : bbcSystemOutA(&m->system) & 15;
@@ -176,6 +201,7 @@ static void systemAOut(struct Bbc* m, uint8_t v) {
 
 static void systemBOut(struct Bbc* m, uint8_t v) {
 	uint8_t const bit = 1 << (v & 7), before = m->latch;
+	keySync(m);
 	m->latch = v & 8 ? m->latch | bit : m->latch & ~bit;
 	if (before & ~m->latch & LATCH_SOUND) {
 		soundSync(m);
@@ -188,17 +214,22 @@ static void systemBOut(struct Bbc* m, uint8_t v) {
 
 // The picture
 
+// The teletext chip's picture comes three characters after the 6845 asks for it, the ULA's with it
+enum { FIRST_X = 208, FIRST_Y = 25, TEXT_DELAY = 48 };
+
 static void ulaColour(struct Bbc* m, unsigned n) {
 	uint8_t const v = m->palette[n];
 	m->colours[n] = (v & 8 && m->control & 1 ? v : v ^ 7) & 7;
 }
 
 static void ulaWrite(struct Bbc* m, uint16_t a, uint8_t v) {
+	m->tilesStale = true;
 	if (a & 1) {
 		m->palette[v >> 4] = v & 15;
 		ulaColour(m, v >> 4);
 		return;
 	}
+	m->overText = m->control & ~v & 2 ? (TEXT_DELAY + 15) / 8 + 1 : m->overText;
 	m->control = v;
 	for (unsigned n = 0; n < 16; n++) {
 		ulaColour(m, n);
@@ -216,6 +247,16 @@ static uint16_t textGlyph(const uint8_t* font, unsigned code, int line) {
 		wide |= (bits >> b & 1) * 3 << 2 * b;
 	}
 	return wide;
+}
+
+// The chip rounds off the letters' diagonals with the line above or below
+static void textGlyphs(struct Bbc* m) {
+	for (unsigned code = 0x20; code < 0x80; code++) {
+		for (int line = 0; line < 20; line++) {
+			uint16_t const a = textGlyph(m->roms.font, code, line), b = textGlyph(m->roms.font, code, line & 1 ? line + 1 : line - 1);
+			m->glyphs[code - 0x20][line] = a | (a >> 1 & b & ~(b >> 1)) | (a << 1 & b & ~(b << 1));
+		}
+	}
 }
 
 static uint16_t textMosaic(unsigned code, unsigned line, bool separated) {
@@ -287,24 +328,20 @@ static void textDraw(struct Bbc* m, uint8_t code, bool cursor, uint8_t* top, uin
 		if (doubled) {
 			line = line / 2 + (t->lower ? 10 : 0);
 		}
-		uint16_t dots;
-		if (mosaic) {
-			dots = textMosaic(code, line, separated);
-		} else {
-			// The chip rounds off the letters' diagonals with the line above or below
-			uint16_t const a = textGlyph(m->roms.font, code, line), b = textGlyph(m->roms.font, code, line & 1 ? line + 1 : line - 1);
-			dots = a | (a >> 1 & b & ~(b >> 1)) | (a << 1 & b & ~(b << 1));
-		}
+		unsigned const dots = mosaic ? textMosaic(code, line, separated) : m->glyphs[code - 0x20][line];
+		// Twelve dots over sixteen of the ULA's
 		uint8_t* const out = half ? bottom : top;
-		for (unsigned i = 0; i < 16; i++) {
-			uint8_t const c = dots >> (11 - i * 3 / 4) & 1 ? colour : t->back;
-			out[i] = cursor ? c ^ 7 : c;
+		uint8_t const ink = cursor ? colour ^ 7 : colour, paper = cursor ? t->back ^ 7 : t->back;
+		for (unsigned i = 0; i < 16; i += 4) {
+			unsigned const three = dots >> (9 - i / 4 * 3);
+			out[i] = out[i + 1] = three & 4 ? ink : paper;
+			out[i + 2] = three & 2 ? ink : paper;
+			out[i + 3] = three & 1 ? ink : paper;
 		}
 	}
 }
 
-static inline uint16_t screenAddress(const struct Bbc* m) {
-	uint16_t const ma = m->crtc.ma;
+static inline uint16_t addressOf(const struct Bbc* m, unsigned ma) {
 	if (ma & 0x2000) {
 		return (ma & 0x3FF) | 0x3C00 | (ma & 0x800) << 3;
 	}
@@ -315,12 +352,32 @@ static inline uint16_t screenAddress(const struct Bbc* m) {
 }
 
 static inline uint8_t screenByte(const struct Bbc* m) {
-	uint16_t const a = screenAddress(m);
+	uint16_t const a = addressOf(m, m->crtc.ma);
 	return m->isMaster && m->master.access & 1 && a >= 0x3000 ? m->master.more[a] : m->ram[a];
 }
 
-// The teletext chip's picture comes three characters after the 6845 asks for it, the ULA's with it
-enum { FIRST_X = 208, FIRST_Y = 25, TEXT_DELAY = 48 };
+// A byte's dots, 8 or 16 as the 6845's clock is fast or slow
+static __attribute__((noinline)) void tileMake(struct Bbc* m, unsigned data, unsigned width) {
+	if (m->tilesStale) {
+		memset(m->tileMade, 0, sizeof(m->tileMade));
+		m->tilesStale = false;
+	}
+	// The byte shifts left once a dot, 1s coming in, and bits 7, 5, 3 and 1 choose the colour
+	unsigned const mode = m->control >> 2 & 3;
+	for (unsigned i = 0; i < width; i++) {
+		unsigned const bits = (data << 16 | 0xFFFF) << (i >> (3 - mode));
+		m->tiles[data][i] = m->colours[(bits >> 20 & 8) | (bits >> 19 & 4) | (bits >> 18 & 2) | (bits >> 17 & 1)];
+	}
+	m->tileMade[data] = true;
+}
+
+static inline const uint8_t* tileOf(struct Bbc* m, unsigned data, unsigned width) {
+	if (m->tilesStale | !m->tileMade[data]) {
+		tileMake(m, data, width);
+	}
+	return m->tiles[data];
+}
+
 
 static inline __attribute__((always_inline)) void videoStep(struct Bbc* m, unsigned width) {
 	struct Mc6845* c = &m->crtc;
@@ -339,6 +396,7 @@ static inline __attribute__((always_inline)) void videoStep(struct Bbc* m, unsig
 		}
 		textLineStart(&m->text);
 	}
+	m->overText -= m->overText != 0;
 	m->hsync = c->hsync;
 	if (c->vsync != m->vsync) {
 		m->vsync = c->vsync;
@@ -382,21 +440,102 @@ static inline __attribute__((always_inline)) void videoStep(struct Bbc* m, unsig
 	} else if (text) {
 		textDraw(m, screenByte(m), cursor, top, bottom);
 	} else {
-		unsigned const data = screenByte(m), flip = cursor ? 7 : 0;
-		// The byte shifts left once a dot, 1s coming in, and bits 7, 5, 3 and 1 choose the colour
-		unsigned const dots = width >> (3 - (m->control >> 2 & 3));
-		unsigned bits = data << 16 | 0xFFFF;
-		for (unsigned i = 0; i < dots; i++, bits <<= 1) {
-			unsigned const n = (bits >> 20 & 8) | (bits >> 19 & 4) | (bits >> 18 & 2) | (bits >> 17 & 1);
-			uint8_t const colour = m->colours[n] ^ flip;
-			switch (m->control >> 2 & 3) {
-			case 3: top[i] = colour; break;
-			case 2: memset(top + i * 2, colour, 2); break;
-			case 1: memset(top + i * 4, colour, 4); break;
-			case 0: memset(top + i * 8, colour, 8); break;
-			}
+		const uint8_t* const tile = tileOf(m, screenByte(m), width);
+		for (unsigned i = 0; i < width; i++) {
+			top[i] = cursor ? tile[i] ^ 7 : tile[i];
 		}
 		memcpy(bottom, top, width);
+	}
+}
+
+// Characters that only follow the last, up to n of them: no sync, edge or cursor. How many there were
+static inline __attribute__((always_inline)) unsigned videoPlain(struct Bbc* m, unsigned n, unsigned width) {
+	struct Mc6845* const c = &m->crtc;
+	if (c->hsync | c->cursor | m->cursor | m->overText) {
+		return 0;
+	}
+	unsigned const last = (c->regs[0] - c->column) & 255, edge = (c->regs[1] - c->column - 1) & 255, sync = (c->regs[2] - c->column - 1) & 255;
+	unsigned const cursor = ((c->regs[14] << 8 | c->regs[15]) - c->ma - 1) & 0x3FFF;
+	n = last < n ? last : n;
+	n = edge < n ? edge : n;
+	n = sync < n ? sync : n;
+	n = cursor < n ? cursor : n;
+	bool const text = m->control & 2, on = c->de && (c->regs[8] >> 4 & 3) != 3;
+	if (!n) {
+		return 0;
+	}
+	unsigned x = m->x - FIRST_X + (text ? TEXT_DELAY : 0);
+	unsigned const y = m->y - FIRST_Y;
+	m->x += n * width;
+	if (on) {
+		m->shown = 1;
+	}
+	if (on && text) {
+		for (unsigned i = 0; i < n; i++, x += width) {
+			uint8_t none[16];
+			bool const seen = x <= BBC_WIDTH - 16u && y < BBC_HEIGHT / 2;
+			c->column++;
+			c->ma = (c->start + c->column) & 0x3FFF;
+			textDraw(m, screenByte(m), false, seen ? m->picture[y * 2] + x : none, seen ? m->picture[y * 2 + 1] + x : none);
+		}
+		return n;
+	}
+	if (!on || c->line & 8 || y >= BBC_HEIGHT / 2) {
+		// (The picture is black to begin with)
+		c->column += n;
+		c->ma = (c->start + c->column) & 0x3FFF;
+		return n;
+	}
+	uint8_t* const top = m->picture[y * 2];
+	uint8_t* const bottom = m->picture[y * 2 + 1];
+	for (unsigned i = 0; i < n; i++, x += width) {
+		c->column++;
+		c->ma = (c->start + c->column) & 0x3FFF;
+		if (x <= BBC_WIDTH - 16u) {
+			const uint8_t* const tile = tileOf(m, screenByte(m), width);
+			memcpy(top + x, tile, width);
+			memcpy(bottom + x, tile, width);
+		}
+	}
+	return n;
+}
+
+static void videoRun(struct Bbc* m, unsigned n) {
+	unsigned const width = m->control & 0x10 ? 8 : 16;
+	while (n) {
+		unsigned const plain = m->crtcWritten ? 0 : width == 8 ? videoPlain(m, n, 8) : videoPlain(m, n, 16);
+		n -= plain;
+		if (n && !plain) {
+			if (width == 8) {
+				videoStep(m, 8);
+			} else {
+				videoStep(m, 16);
+			}
+			m->crtcWritten = false;
+			n--;
+		}
+	}
+}
+
+static void videoSync(struct Bbc* m) {
+	unsigned const n = m->control & 0x10 ? (unsigned) (m->cycles - m->videoAt) : (unsigned) ((m->cycles >> 1) - (m->videoAt >> 1));
+	m->videoAt = m->cycles;
+	videoRun(m, n);
+}
+
+// The vertical sync only changes with a new line, or just after the 6845 is written to. Until then the picture may wait, but for
+// writes to what it shows
+static void videoPlan(struct Bbc* m) {
+	const struct Mc6845* const c = &m->crtc;
+	unsigned const n = m->crtcWritten ? 1 : ((c->regs[0] - c->column) & 255) + 1u;
+	m->videoNext = m->control & 0x10 ? m->videoAt + n : ((m->videoAt >> 1) + n) << 1;
+	unsigned const first = (c->start + c->column) & 0x3FFF, last = first + n;
+	unsigned const from = addressOf(m, first) & 0x7800, to = addressOf(m, last & 0x3FFF) & 0x7800;
+	m->shownFrom = from;
+	m->shownSize = to - from + 0x800;
+	if (to < from || (first ^ last) & 0x6000) {
+		m->shownFrom = 0;
+		m->shownSize = 0x8000;
 	}
 }
 
@@ -552,48 +691,93 @@ static void diskLine(struct Bbc* m) {
 	m->fdcNmi = irq;
 }
 
-static inline void tick(struct Bbc* m) {
-	m->cycles++;
-	bool const slow = !(m->cycles & 1);
-	if (m->control & 0x10) {
-		videoStep(m, 8);
-	} else if (slow) {
-		videoStep(m, 16);
+// The disks go round, the tape runs and what's sent goes out every eight cycles; while none of them does anything more, they wait too
+static bool diskQuiet(const struct Bbc* m) {
+	const struct BbcSerial* const s = &m->serial;
+	const struct Wd179x* const f = &m->master.fdc;
+	return !s->sending && !(m->tape && (s->ula & (ULA_MOTOR | ULA_RS423)) == ULA_MOTOR) &&
+		!(m->isMaster ? f->busy | f->motor | (f->spinning != 0) : m->fdc.busy | m->fdc.step);
+}
+
+static void diskSync(struct Bbc* m) {
+	unsigned const cycles = (unsigned) ((m->cycles & ~7ull) - m->diskAt);
+	m->diskAt += cycles;
+	if (cycles && !m->isMaster) {
+		i8271Run(&m->fdc, &m->drives, cycles * (1000000000 / BBC_CLOCK));
+	} else if (cycles) {
+		wd179xRun(&m->master.fdc, &m->masterDrives, cycles * (1000000000 / BBC_CLOCK));
 	}
-	if (slow) {
-		if (m->latch & LATCH_SCAN) {
-			m->keyColumn = (m->keyColumn + 1) & 15;
-			if (m->keyHeld | m->keyLevel) {
-				uint8_t const level = !!(m->keys[m->keyColumn] & 0xFE);
-				if (level != m->keyLevel) {
-					viaSync(m);
-					keyLine(m);
-				}
-			}
-		}
-		if (!--m->viaDue) {
-			viaSync(m);
-			viaPlan(m);
-		}
+}
+
+static inline uint64_t sooner(uint64_t a, uint64_t b) {
+	return a < b ? a : b;
+}
+
+static void plan(struct Bbc* m) {
+	uint64_t next = sooner(m->videoNext, sooner(m->keyNext, (m->viaAt + (uint64_t) m->viaSpan) << 1));
+	next = sooner(next, diskQuiet(m) ? NEVER : m->diskAt + 8);
+	next = sooner(next, m->adcAt ? m->adcAt : NEVER);
+	m->next = sooner(next, m->isMaster ? m->master.secondAt : NEVER);
+}
+
+static __attribute__((noinline)) void events(struct Bbc* m) {
+	uint64_t const now = m->cycles;
+	m->early = !(now & 1);
+	if (now >= m->videoNext) {
+		videoSync(m);
+		videoPlan(m);
 	}
-	if (!(m->cycles & 7)) {
-		if (m->isMaster) {
-			wd179xRun(&m->master.fdc, &m->masterDrives, 8 * (1000000000 / BBC_CLOCK));
-			if ((m->master.second -= 8) == 0) {
-				m->master.second = BBC_CLOCK;
-				clockSecond(&m->master);
-			}
-		} else {
-			i8271Run(&m->fdc, &m->drives, 8 * (1000000000 / BBC_CLOCK));
-		}
+	if (now >= m->keyNext) {
+		keySync(m);
+		viaSync(m);
+		keyLine(m);
+		keyPlan(m);
+	}
+	m->early = false;
+	if (now >> 1 >= m->viaAt + (uint64_t) m->viaSpan) {
+		viaSync(m);
+		viaPlan(m);
+	}
+	if (now >= m->diskAt + 8 && !diskQuiet(m)) {
+		diskSync(m);
 		diskLine(m);
 		serialRun(m, 8);
 	}
-	if (m->adcWait && !--m->adcWait) {
+	if (m->isMaster && now >= m->master.secondAt) {
+		m->master.secondAt += BBC_CLOCK;
+		clockSecond(&m->master);
+	}
+	if (m->adcAt && now >= m->adcAt) {
+		m->adcAt = 0;
 		m->adcValue = m->sticks[m->adcControl & 3] & 0xFFF0;
 		viaSync(m);
 		bbcSystemInCb1(m, &m->system, 0);
 	}
+	plan(m);
+}
+
+static inline void tick(struct Bbc* m) {
+	if (++m->cycles >= m->next) {
+		events(m);
+	}
+}
+
+// Before and after a register is read or written
+static void ioBegin(struct Bbc* m, bool write) {
+	if (write) {
+		videoSync(m);
+	}
+	diskSync(m);
+	viaSync(m);
+}
+
+static void ioEnd(struct Bbc* m, bool write) {
+	if (write) {
+		videoPlan(m);
+	}
+	keyPlan(m);
+	viaPlan(m);
+	plan(m);
 }
 
 // The bus
@@ -653,6 +837,7 @@ static void ioWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 	switch (a >> 4 & 15) {
 	case 0x0:
 		if (!(a & 8)) {
+			m->crtcWritten = true;
 			if (a & 1) {
 				mc6845Write(&m->crtc, v);
 			} else {
@@ -694,7 +879,7 @@ static void ioWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 static uint8_t converterRead(struct Bbc* m, unsigned a) {
 	switch (a & 3) {
 	case 0:
-		return (m->adcControl & 15) | (m->adcValue >> 10 & 0x30) | (m->adcWait ? 0x80 : 0x40);
+		return (m->adcControl & 15) | (m->adcValue >> 10 & 0x30) | (m->adcAt ? 0x80 : 0x40);
 	case 1:
 		bbcSystemInCb1(m, &m->system, 1);
 		return m->adcValue >> 8;
@@ -707,8 +892,15 @@ static uint8_t converterRead(struct Bbc* m, unsigned a) {
 static void converterWrite(struct Bbc* m, unsigned a, uint8_t v) {
 	if (!(a & 3)) {
 		m->adcControl = v;
-		m->adcWait = (v & 8 ? 10 : 4) * (BBC_CLOCK / 1000);
+		m->adcAt = m->cycles + (v & 8 ? 10 : 4) * (BBC_CLOCK / 1000);
 		bbcSystemInCb1(m, &m->system, 1);
+	}
+}
+
+// The picture up to now has what was in memory before this
+static inline void shownWrite(struct Bbc* m, uint16_t a) {
+	if ((uint16_t) (a - m->shownFrom) < m->shownSize) {
+		videoSync(m);
 	}
 }
 
@@ -721,9 +913,9 @@ static uint8_t bbcRead(struct Bbc* m, uint16_t a) {
 		return m->roms.banks[m->bank][a & 0x3FFF];
 	}
 	if (a >= 0xFC00 && a < 0xFF00) {
-		viaSync(m);
+		ioBegin(m, false);
 		uint8_t const v = ioRead(m, a);
-		viaPlan(m);
+		ioEnd(m, false);
 		return v;
 	}
 	return m->roms.os[a & 0x3FFF];
@@ -732,15 +924,16 @@ static uint8_t bbcRead(struct Bbc* m, uint16_t a) {
 static void bbcWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 	access(m, a);
 	if (a < 0x8000) {
+		shownWrite(m, a);
 		m->ram[a] = v;
 	} else if (a < 0xC000) {
 		if (m->roms.ram[m->bank]) {
 			m->roms.banks[m->bank][a & 0x3FFF] = v;
 		}
 	} else if (a >= 0xFC00 && a < 0xFF00) {
-		viaSync(m);
+		ioBegin(m, true);
 		ioWrite(m, a, v);
-		viaPlan(m);
+		ioEnd(m, true);
 	}
 }
 
@@ -830,9 +1023,9 @@ static void masterIoWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 static uint8_t masterRead(struct Bbc* m, uint16_t a) {
 	masterAccess(m, a);
 	if (a >= 0xFC00 && a < 0xFF00 && !(m->master.access & ACCESS_ROM)) {
-		viaSync(m);
+		ioBegin(m, false);
 		uint8_t const v = masterIoRead(m, a);
-		viaPlan(m);
+		ioEnd(m, false);
 		return v;
 	}
 	const uint8_t* const ram = masterRam(m, a);
@@ -843,13 +1036,14 @@ static void masterWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 	masterAccess(m, a);
 	uint8_t* const ram = masterRam(m, a);
 	if (ram) {
+		shownWrite(m, a);
 		*ram = v;
 	} else if (a < 0xC000 && m->roms.ram[m->bank]) {
 		m->roms.banks[m->bank][a & 0x3FFF] = v;
 	} else if (a >= 0xFC00 && a < 0xFF00) {
-		viaSync(m);
+		ioBegin(m, true);
 		masterIoWrite(m, a, v);
-		viaPlan(m);
+		ioEnd(m, true);
 	}
 }
 
@@ -860,13 +1054,23 @@ static inline void masterStep(struct Bbc* m) {
 	masterCpuStep(m, &m->cpu);
 }
 
+// Between frames every part is at the cycle that the processor is
+static void placesFromNow(struct Bbc* m) {
+	m->videoAt = m->cycles;
+	m->diskAt = m->cycles & ~7ull;
+	m->keyAt = m->cycles >> 1;
+	m->early = false;
+	m->crtcWritten = m->tilesStale = true;
+	m->overText = 0;
+}
+
 void bbcPower(struct Bbc* m) {
 	uint8_t clock[sizeof(m->master.clock)];
 	memcpy(clock, m->master.clock, sizeof(clock));
 	size_t const from = offsetof(struct Bbc, cpu), to = offsetof(struct Bbc, keys);
 	memset((uint8_t*) m + from, 0, to - from);
 	memcpy(m->master.clock, clock, sizeof(clock));
-	m->master.second = BBC_CLOCK;
+	m->master.secondAt = BBC_CLOCK;
 	wd179xSelect(&m->master.fdc, WD179X_NO_DRIVE, 0);
 	memset(m->picture, 0, sizeof(m->picture));
 	mc6845Power(&m->crtc, MC6845_HD6845S);
@@ -875,7 +1079,9 @@ void bbcPower(struct Bbc* m) {
 	bbcPsgPower(&m->psg);
 	i8271Reset(&m->fdc);
 	m->latch = 0xFF;
-	m->viaSpan = m->viaDue = 1;
+	m->viaSpan = 1;
+	placesFromNow(m);
+	textGlyphs(m);
 	m->keyLevel = m->system.ca2;
 	bbcBreak(m);
 }
@@ -905,6 +1111,9 @@ void bbcRunFrame(struct Bbc* m) {
 	}
 	m->frameFrom = m->cycles;
 	uint64_t const latest = m->cycles + BBC_CLOCK / 40;
+	videoPlan(m);
+	keyPlan(m);
+	plan(m);
 	if (m->isMaster) {
 		while (!m->frameDone && m->cycles < latest) {
 			masterStep(m);
@@ -916,6 +1125,9 @@ void bbcRunFrame(struct Bbc* m) {
 	if (!m->frameDone) {
 		m->y = 0;  // nor wait for one that doesn't come
 	}
+	videoSync(m);
+	diskSync(m);
+	keySync(m);
 	soundSync(m);
 }
 
@@ -942,7 +1154,7 @@ bool bbcLoadState(struct Bbc* m, const void* in, size_t size) {
 		masterCpuLoaded(&m->cpu);
 		wd179xLoaded(&m->master.fdc, &m->masterDrives);
 		m->master.clockAt &= 63;
-		m->master.second = m->master.second - 1u < BBC_CLOCK ? (m->master.second + 7) & ~7u : BBC_CLOCK;
+		m->master.secondAt = m->master.secondAt - m->cycles - 1 < BBC_CLOCK ? (m->master.secondAt + 7) & ~7ull : (m->cycles & ~7ull) + BBC_CLOCK;
 	} else {
 		bbcCpuLoaded(&m->cpu);
 	}
@@ -955,8 +1167,10 @@ bool bbcLoadState(struct Bbc* m, const void* in, size_t size) {
 	m->keyColumn &= 15;
 	m->keyLevel = !!m->keyLevel;
 	m->fdcNmi = !!m->fdcNmi;
+	uint64_t const slow = m->cycles >> 1;
 	m->viaSpan = m->viaSpan < 1 ? 1 : m->viaSpan > 0x10000 ? 0x10000 : m->viaSpan;
-	m->viaDue = m->viaDue < 1 ? 1 : m->viaDue > m->viaSpan ? m->viaSpan : m->viaDue;
+	m->viaAt = m->viaAt <= slow && m->viaAt + (uint64_t) m->viaSpan > slow ? m->viaAt : slow;
+	placesFromNow(m);
 	for (int i = 0; i < 16; i++) {
 		m->palette[i] &= 15;
 		m->colours[i] &= 7;
@@ -980,7 +1194,7 @@ bool bbcLoadState(struct Bbc* m, const void* in, size_t size) {
 	s->bit = s->bit < 11 ? s->bit : 0;
 	s->wait = s->wait < 1 ? !!s->bit : s->wait < 6 ? s->wait : 6;
 	uint32_t const longest = 10 * (BBC_CLOCK / 1000);
-	m->adcWait = m->adcWait < longest ? m->adcWait : longest;
+	m->adcAt = !m->adcAt || m->adcAt - m->cycles - 1 < longest ? m->adcAt : m->cycles + longest;
 	uint32_t const steps = BBC_CLOCK / 8 / BBC_SAMPLE_RATE;
 	if (m->soundCount >= steps || m->soundSum > steps * 24000) {
 		m->soundSum = m->soundCount = 0;

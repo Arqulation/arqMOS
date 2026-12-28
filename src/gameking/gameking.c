@@ -534,20 +534,35 @@ int gkCartridge(const uint8_t* rom, size_t size) {
 	return size < 0x8000 || memcmp(rom + 0x1a, maker, sizeof(maker) - 1) ? 0 : rom[0x41] == 2 ? 3 : 1;
 }
 
+// One of the LCD's rows as wide as the picture: its dots, and between them the mean of those on each side. A stored row is
+// two of the LCD's: its odd dots, then its even ones
+static void gkRow(const struct GameKing* gk, int r, uint8_t out[GK3_WIDTH]) {
+	static const uint8_t light[4] = { 0, 127, 191, 255 };
+	const uint8_t* const dots = gk->picture + (r >> 1) * GK3_WIDTH;
+	for (int x = ~r & 1; x < GK3_WIDTH; x += 2) {
+		out[x] = light[dots[x]];
+	}
+	for (int x = r & 1; x < GK3_WIDTH; x += 2) {
+		out[x] = (uint8_t) ((out[x ? x - 1 : 1] + out[x < GK3_WIDTH - 1 ? x + 1 : x - 1]) / 2);
+	}
+}
+
 void gkColors(const struct GameKing* gk, uint16_t* out) {
 	// Green, red, blue by the row; a pixel's are the nearest of the dots in it and the rows above and below
-	static const uint8_t channel[3] = { 1, 0, 2 }, light[4] = { 0, 127, 191, 255 };
+	static const uint8_t channel[3] = { 1, 0, 2 };
+	uint8_t rows[3][GK3_WIDTH];
+	memset(rows, 0, sizeof(rows));
+	gkRow(gk, 0, rows[channel[0]]);
 	for (int y = 0; y < GK3_HEIGHT; y++) {
-		for (int x = 0; x < GK3_WIDTH; x++) {
-			int rgb[3] = { 0, 0, 0 };
-			for (int r = y ? y - 1 : 0; r <= y + 1 && r < GK3_HEIGHT; r++) {
-				// A stored row is two of the LCD's: its odd dots, then its even ones
-				const uint8_t* dots = gk->picture + (r >> 1) * GK3_WIDTH;
-				int const left = (x ^ r) & 1 ? x : x ? x - 1 : 1, right = (x ^ r) & 1 ? x : x < GK3_WIDTH - 1 ? x + 1 : x - 1;
-				rgb[channel[r % 3]] = (light[dots[left]] + light[dots[right]]) / 2;
-			}
-			*out++ = (uint16_t) ((rgb[0] >> 3) << 11 | (rgb[1] >> 2) << 5 | rgb[2] >> 3);
+		if (y + 1 < GK3_HEIGHT) {
+			gkRow(gk, y + 1, rows[channel[(y + 1) % 3]]);
+		} else {
+			memset(rows[channel[(y + 1) % 3]], 0, GK3_WIDTH);
 		}
+		for (int x = 0; x < GK3_WIDTH; x++) {
+			out[x] = (uint16_t) ((rows[0][x] >> 3) << 11 | (rows[1][x] >> 2) << 5 | rows[2][x] >> 3);
+		}
+		out += GK3_WIDTH;
 	}
 }
 

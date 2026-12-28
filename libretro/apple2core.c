@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "apple2core.h"
+#include "colors.h"
 
 #include "apple2/apple2.h"
 #include "apple2/apple2gs.h"
@@ -590,9 +591,7 @@ static void draw(unsigned width, unsigned height) {
 			}
 		} else {
 			const uint8_t* const from = a2.picture + y * A2_WIDTH;
-			for (unsigned x = 0; x < width; x++) {
-				to[x] = colors[from[x]];
-			}
+			colorsPut(to, from, width, colors);
 		}
 		memcpy(to + width, to, width * sizeof(*to));
 	}

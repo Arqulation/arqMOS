@@ -104,12 +104,6 @@ static void voicesRun(struct A2Machine* m) {
 	voicesTimes(m);
 }
 
-static inline void voicesCycle(struct Apple2* a2) {
-	if (a2->voicesCard && ++a2->m.voicesRan >= a2->m.voicesNext) {
-		voicesRun(&a2->m);
-	}
-}
-
 static uint8_t voicesAccess(struct A2Machine* m, uint16_t address, bool write, uint8_t value) {
 	struct A2Voices* const v = &m->voices[address >> 7 & 1];
 	voicesRun(m);
@@ -143,8 +137,8 @@ static void mapMemory(struct Apple2* a2) {
 
 // Where the video fetches from. Its counters run on through the blanking, 24 states before the first
 // byte shown (and one state twice), and lines past 255 count from 250 again.
-static uint16_t videoAddress(const struct A2Machine* m, bool graphics, bool iie) {
-	unsigned const h = m->column < 40 ? 24 + m->column : m->column == 40 ? 0 : m->column - 41;
+static uint16_t videoAddress(const struct A2Machine* m, unsigned column, bool graphics, bool iie) {
+	unsigned const h = column < 40 ? 24 + column : column == 40 ? 0 : column - 41;
 	unsigned const v = m->line < 256 ? m->line : m->line - 6;
 	unsigned const row = v >> 6 & 3;
 	unsigned const sum = (13 + (h >> 3 & 7) + (row << 2 | row)) & 15;
@@ -155,7 +149,7 @@ static uint16_t videoAddress(const struct A2Machine* m, bool graphics, bool iie)
 	}
 	address |= page2 ? 0x800 : 0x400;
 	// The II and II Plus fetch text from $1000 up while the line is blanked
-	return (uint16_t) (m->column >= 40 && !iie ? address | 0x1000 : address);
+	return (uint16_t) (column >= 40 && !iie ? address | 0x1000 : address);
 }
 
 // The IIe's character ROM has the shapes as they're shown, a dot lit for each 0 from bit 0 up
@@ -168,10 +162,27 @@ static unsigned iieShape(const struct Apple2* a2, uint8_t value) {
 	return ~a2->roms.chars[code << 3 | (a2->m.line & 7)] & 0x7F;
 }
 
+// The dots that seven bits make, lowest first: twice each, and once each; and each low resolution colour's, from where the
+// colour signal is at an even byte and at an odd one
+static uint8_t dotsTwice[128][16], dotsOnce[128][8], dotsBlock[2][16][16];
+
+static void makeDots(void) {
+	for (unsigned v = 0; v < 128; v++) {
+		for (unsigned i = 0; i < 7; i++) {
+			dotsTwice[v][2 * i] = dotsTwice[v][2 * i + 1] = dotsOnce[v][i] = v >> i & 1;
+		}
+	}
+	for (unsigned v = 0; v < 32; v++) {
+		for (unsigned i = 0; i < 14; i++) {
+			dotsBlock[v >> 4][v & 15][i] = v >> ((i + 2 * (v >> 4)) & 3) & 1;
+		}
+	}
+}
+
 // A cycle's fourteen dots when each memory bank gives seven: 80 columns and double resolution
-static void drawDouble(struct Apple2* a2, uint8_t aux, uint8_t value, bool text) {
-	struct A2Machine* m = &a2->m;
-	uint8_t* out = a2->dots + m->column * 14;
+static void drawDouble(struct Apple2* a2, unsigned column, uint8_t aux, uint8_t value, bool text) {
+	const struct A2Machine* m = &a2->m;
+	uint8_t* const out = a2->dots + column * 14;
 	unsigned bits;
 	if (text) {
 		bits = iieShape(a2, aux) | iieShape(a2, value) << 7;
@@ -182,22 +193,19 @@ static void drawDouble(struct Apple2* a2, uint8_t aux, uint8_t value, bool text)
 		unsigned const a = m->line & 4 ? aux >> 4 : aux & 15, b = m->line & 4 ? value >> 4 : value & 15;
 		bits = 0;
 		for (unsigned i = 0; i < 7; i++) {
-			bits |= (a >> ((m->column * 14 + i) & 3) & 1) << i | (b >> ((m->column * 14 + i) & 3) & 1) << (i + 7);
+			bits |= (a >> ((column * 14 + i) & 3) & 1) << i | (b >> ((column * 14 + i) & 3) & 1) << (i + 7);
 		}
 	}
-	for (int i = 0; i < 14; i++) {
-		out[i] = bits >> i & 1;
-	}
+	memcpy(out, dotsOnce[bits & 0x7F], 8);
+	memcpy(out + 7, dotsOnce[bits >> 7], 8);
 }
 
-static void drawByte(struct Apple2* a2, uint8_t value, bool text) {
-	struct A2Machine* m = &a2->m;
-	uint8_t* out = a2->dots + m->column * 14;
+// (Each byte's dots are written with two more, which the next byte's then replace)
+static inline __attribute__((always_inline)) void drawByte(struct Apple2* a2, unsigned column, uint8_t value, bool text) {
+	const struct A2Machine* m = &a2->m;
+	uint8_t* const out = a2->dots + column * 14;
 	if (text && a2->model == A2_IIE) {
-		unsigned const bits = iieShape(a2, value);
-		for (int i = 0; i < 7; i++) {
-			out[2 * i] = out[2 * i + 1] = bits >> i & 1;
-		}
+		memcpy(out, dotsTwice[iieShape(a2, value)], 16);
 	} else if (text) {
 		uint8_t bits = a2->roms.chars[(value & 0x3F) << 3 | (m->line & 7)] & 0x7F;
 		// Codes under $40 are inverse, those under $80 flash, about twice a second
@@ -210,23 +218,13 @@ static void drawByte(struct Apple2* a2, uint8_t value, bool text) {
 	} else if (m->hires) {
 		// Bit 7 holds the byte's dots back by half of one, the last dot before staying on meanwhile
 		if (value & 0x80) {
-			out[0] = m->column ? out[-1] : 0;
-			for (int i = 0; i < 7; i++) {
-				out[2 * i + 1] = value >> i & 1;
-				if (i < 6) {
-					out[2 * i + 2] = value >> i & 1;
-				}
-			}
+			out[0] = column ? out[-1] : 0;
+			memcpy(out + 1, dotsTwice[value & 0x7F], 16);
 		} else {
-			for (int i = 0; i < 7; i++) {
-				out[2 * i] = out[2 * i + 1] = value >> i & 1;
-			}
+			memcpy(out, dotsTwice[value], 16);
 		}
 	} else {
-		unsigned const color = m->line & 4 ? value >> 4 : value & 15;
-		for (unsigned i = 0; i < 14; i++) {
-			out[i] = color >> ((m->column * 14 + i) & 3) & 1;
-		}
+		memcpy(out, dotsBlock[column & 1][m->line & 4 ? value >> 4 : value & 15], 16);
 	}
 }
 
@@ -243,12 +241,14 @@ static void finishLine(struct Apple2* a2) {
 	}
 	// Doubled dots leave seven earlier than the rest, which is another place in the colour signal's turn
 	unsigned const phase = a2->lineDouble ? 1 : 0;
-	unsigned window = (unsigned) dots[0] << phase;
-	for (int x = 0; x < A2_WIDTH; x++) {
-		// window holds the dots x - 2 to x + 1 by where each is in the colour signal's turn
-		unsigned const next = (x + 1 + phase) & 3;
-		window = (window & ~(1u << next)) | (unsigned) (x + 1 < A2_WIDTH ? dots[x + 1] : 0) << next;
-		out[x] = (uint8_t) window;
+	// Each dot by where it is in the colour signal's turn; a place's colour is the dots from two before it to one after
+	uint8_t turned[2 + A2_WIDTH + 1];
+	turned[0] = turned[1] = turned[2 + A2_WIDTH] = 0;
+	for (unsigned x = 0; x < A2_WIDTH; x++) {
+		turned[2 + x] = (uint8_t) (dots[x] << ((x + phase) & 3));
+	}
+	for (unsigned x = 0; x < A2_WIDTH; x++) {
+		out[x] = turned[x] | turned[x + 1] | turned[x + 2] | turned[x + 3];
 	}
 }
 
@@ -282,41 +282,70 @@ static void mouseFrame(struct Apple2* a2) {
 	}
 }
 
-static inline void videoCycle(struct Apple2* a2) {
+static bool videoText(const struct A2Machine* m) {
+	return m->text || (m->mixed && m->line >= 160 && (m->line < 192 || m->line >= 224));
+}
+
+static void videoRun(struct Apple2* a2, unsigned cycles) {
 	struct A2Machine* m = &a2->m;
-	bool const text = m->text || (m->mixed && m->line >= 160 && (m->line < 192 || m->line >= 224));
-	uint16_t const address = videoAddress(m, !text && m->hires, a2->model == A2_IIE);
-	uint8_t const value = m->bus = m->ram[0][address];
-	if (m->line < A2_HEIGHT && m->column < 40) {
-		if (!m->column) {
-			a2->lineColor = !m->text;
-			a2->lineDouble = m->columns80 && (text || m->dhires);
+	bool const iie = a2->model == A2_IIE;
+	while (cycles) {
+		bool const text = videoText(m), graphics = !text && m->hires, both = m->columns80 && (text || m->dhires);
+		unsigned const from = m->column, left = A2_LINE_CYCLES - from, to = from + (cycles < left ? cycles : left);
+		cycles -= to - from;
+		if (m->line < A2_HEIGHT && from < 40) {
+			if (!from) {
+				a2->lineColor = !m->text;
+				a2->lineDouble = both;
+			}
+			for (unsigned column = from; column < to && column < 40; column++) {
+				uint16_t const address = videoAddress(m, column, graphics, iie);
+				if (both) {
+					drawDouble(a2, column, m->ram[1][address], m->ram[0][address], text);
+				} else {
+					drawByte(a2, column, m->ram[0][address], text);
+				}
+			}
+			if (to >= 40) {
+				finishLine(a2);
+			}
 		}
-		if (m->columns80 && (text || m->dhires)) {
-			drawDouble(a2, m->ram[1][address], value, text);
-		} else {
-			drawByte(a2, value, text);
-		}
-		if (m->column == 39) {
-			finishLine(a2);
-		}
-	}
-	if (++m->column == A2_LINE_CYCLES) {
-		m->column = 0;
-		if (++m->line == A2_HEIGHT) {
-			a2->frameDone = true;
-			m->frames++;
-			mouseFrame(a2);
-		} else if (m->line == A2_LINES) {
-			m->line = 0;
+		m->bus = m->ram[0][videoAddress(m, to - 1, graphics, iie)];
+		m->column = to;
+		if (to == A2_LINE_CYCLES) {
+			m->column = 0;
+			if (++m->line == A2_HEIGHT) {
+				a2->frameDone = true;
+				m->frames++;
+				mouseFrame(a2);
+			} else if (m->line == A2_LINES) {
+				m->line = 0;
+			}
 		}
 	}
 }
 
-static inline void soundCycle(struct Apple2* a2) {
+static unsigned fewer(unsigned a, unsigned b) {
+	return a < b ? a : b;
+}
+
+static void soundRun(struct Apple2* a2, unsigned cycles) {
 	struct A2Machine* m = &a2->m;
-	m->soundSum += m->speaker ? 1 : -1;
-	if (++m->soundCycles == A2_SAMPLE_CYCLES) {
+	while (cycles) {
+		unsigned n = fewer(cycles, A2_SAMPLE_CYCLES - (unsigned) m->soundCycles);
+		if (a2->voicesCard) {
+			n = fewer(n, m->voicesNext > m->voicesRan ? m->voicesNext - m->voicesRan : 1);
+			m->voicesRan += n;
+			if (m->voicesRan >= m->voicesNext) {
+				voicesRun(m);
+			}
+		}
+		cycles -= n;
+		m->soundSum += m->speaker ? (int) n : -(int) n;
+		m->soundCycles += (int) n;
+		if (m->soundCycles != A2_SAMPLE_CYCLES) {
+			continue;
+		}
 		int32_t const speaker = m->soundSum * (8192 / A2_SAMPLE_CYCLES) * 256;
 		int32_t in[2] = { speaker, speaker };
 		if (a2->voicesCard && (voicesHeard(&m->voices[0]) || voicesHeard(&m->voices[1]) || m->voices[0].sum || m->voices[1].sum)) {
@@ -395,52 +424,60 @@ static void diskWriteBit(struct Apple2* a2) {
 // The controller's sequencer: a 256-byte ROM addressed by its own state, whether a pulse has come,
 // the shift register's top bit and the two mode switches, whose byte is the next state and what the
 // shift register does. (The dump's address lines are in the chip's order, not the drawing's.)
-static inline void diskCycle(struct Apple2* a2) {
+static void diskRun(struct Apple2* a2, unsigned cycles) {
 	struct A2Machine* m = &a2->m;
 	if (!m->motor) {
 		return;
 	}
-	if (m->motorOff && !--m->motorOff) {
-		m->motor = 0;
-		return;
+	if (m->motorOff) {
+		// It stops before that cycle's steps
+		bool const stops = m->motorOff <= cycles;
+		cycles = stops ? m->motorOff - 1 : cycles;
+		m->motorOff -= stops ? m->motorOff : cycles;
+		m->motor = !stops;
 	}
 	const struct A2Disk* disk = a2->disks[m->drive];
 	unsigned const bitTime = disk ? disk->bitTime : 32;
-	for (int step = 0; step < 2; step++) {
+	unsigned const switches = m->q7 << 3 | m->q6 << 2;
+	unsigned at = m->bitTime, sequence = m->sequence, shift = m->shift;
+	for (unsigned step = 0; step < 2 * cycles; step++) {
 		unsigned pulse = 0;
-		m->bitTime += 4;
-		if (m->bitTime >= bitTime) {
-			m->bitTime -= bitTime;
+		at += 4;
+		if (at >= bitTime) {
+			at -= bitTime;
 			if (m->q7) {
 				diskWriteBit(a2);
 			} else {
 				pulse = disk ? diskBit(a2) : 0;
 			}
 		}
-		uint8_t const line = m->sequence >> 7;
-		uint8_t const code = a2->roms.logic[m->sequence | (pulse ? 0 : 0x10) | m->q7 << 3 | m->q6 << 2 | m->shift >> 7 << 1];
-		m->sequence = (uint8_t) ((code & 0xC0) | (code >> 5 & 1) | (code & 0x10) << 1);
-		m->flux |= line ^ m->sequence >> 7;
+		unsigned const line = sequence >> 7;
+		unsigned const code = a2->roms.logic[sequence | (pulse ? 0 : 0x10) | switches | shift >> 7 << 1];
+		sequence = (code & 0xC0) | (code >> 5 & 1) | (code & 0x10) << 1;
+		m->flux |= line ^ sequence >> 7;
 		switch (code & 15) {
 		case 0x8: case 0xC:
 			break;
 		case 0x9:
-			m->shift = (uint8_t) (m->shift << 1);
+			shift = shift << 1 & 0xFF;
 			break;
 		case 0xD:
-			m->shift = (uint8_t) (m->shift << 1 | 1);
+			shift = (shift << 1 | 1) & 0xFF;
 			break;
 		case 0xA: case 0xE:
-			m->shift = (uint8_t) (m->shift >> 1 | (disk && disk->writeProtected ? 0x80 : 0));
+			shift = shift >> 1 | (disk && disk->writeProtected ? 0x80 : 0);
 			break;
 		case 0xB: case 0xF:
-			m->shift = m->latch;
+			shift = m->latch;
 			break;
 		default:
-			m->shift = 0;
+			shift = 0;
 			break;
 		}
 	}
+	m->bitTime = at;
+	m->sequence = (uint8_t) sequence;
+	m->shift = (uint8_t) shift;
 }
 
 // The magnets that are on pull the head to the nearest place between them. One straight across the
@@ -502,14 +539,36 @@ static void diskSwitch(struct Apple2* a2, unsigned which) {
 	}
 }
 
-static inline void a2Cycle(struct Apple2* a2) {
+static void catchUp(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
-	videoCycle(a2);
-	voicesCycle(a2);
-	soundCycle(a2);
-	diskCycle(a2);
+	unsigned const cycles = a2->behind;
+	a2->behind = 0;
+	videoRun(a2, cycles);
+	soundRun(a2, cycles);
+	diskRun(a2, cycles);
 	for (int i = 0; i < 4; i++) {
-		m->paddleTime[i] -= m->paddleTime[i] != 0;
+		m->paddleTime[i] -= fewer(m->paddleTime[i], cycles);
+	}
+}
+
+// What may happen by itself: the line's end, with the frame's and the mouse's interrupt, and the Mockingboard's interrupts
+static void plan(struct Apple2* a2) {
+	const struct A2Machine* m = &a2->m;
+	a2->event = A2_LINE_CYCLES - m->column;
+	if (a2->voicesCard) {
+		a2->event = fewer(a2->event, m->voicesNext > m->voicesRan ? m->voicesNext - m->voicesRan : 1);
+	}
+	a2->shown = m->line < A2_HEIGHT ? videoAddress(m, 0, !videoText(m) && m->hires, a2->model == A2_IIE) >> 7 : ~0u;
+}
+
+static __attribute__((noinline)) void event(struct Apple2* a2) {
+	catchUp(a2);
+	plan(a2);
+}
+
+static inline void a2Cycle(struct Apple2* a2) {
+	if (++a2->behind >= a2->event) {
+		event(a2);
 	}
 }
 
@@ -1017,34 +1076,43 @@ static uint8_t slotAccess(struct Apple2* a2, uint16_t address, bool write, uint8
 	return (a2->disks[0] && a2->disks[0]->sectors13 ? a2->roms.boot13 : a2->roms.boot)[address & 0xFF];
 }
 
+// The registers and the cards
+static __attribute__((noinline)) uint8_t outside(struct Apple2* a2, uint16_t address, bool write, uint8_t value) {
+	catchUp(a2);
+	value = address < 0xC100 ? io(a2, address, write, value) : slotAccess(a2, address, write, value);
+	plan(a2);
+	return value;
+}
+
 static uint8_t a2Read(struct Apple2* a2, uint16_t address) {
 	a2Cycle(a2);
 	const uint8_t* page = a2->readPage[address >> 8];
-	if (page) {
-		return page[address & 0xFF];
-	}
-	return address < 0xC100 ? io(a2, address, false, 0) : slotAccess(a2, address, false, 0);
+	return page ? page[address & 0xFF] : outside(a2, address, false, 0);
 }
 
 static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value) {
 	a2Cycle(a2);
 	uint8_t* page = a2->writePage[address >> 8];
 	if (page) {
+		if (address >> 7 == a2->shown) {
+			catchUp(a2);
+			plan(a2);
+		}
 		page[address & 0xFF] = value;
-	} else if (address >= 0xC000 && address < 0xC100) {
-		io(a2, address, true, value);
-	} else if (address >= 0xC100 && address < 0xD000) {
-		slotAccess(a2, address, true, value);
+	} else if (address >= 0xC000 && address < 0xD000) {
+		outside(a2, address, true, value);
 	}
 }
 
 static void resetCpu(struct Apple2* a2) {
 	mapMemory(a2);
+	plan(a2);
 	if (a2->model == A2_IIE) {
 		a2CmosReset(a2, &a2->m.cpu);
 	} else {
 		a2CpuReset(a2, &a2->m.cpu);
 	}
+	catchUp(a2);
 }
 
 void a2ResetKey(struct Apple2* a2) {
@@ -1073,6 +1141,9 @@ void a2ResetKey(struct Apple2* a2) {
 void a2Power(struct Apple2* a2) {
 	struct A2Machine* m = &a2->m;
 	memset(m, 0, sizeof(*m));
+	a2->behind = 0;
+	a2->event = 1;
+	makeDots();
 	// The RAM chips come up in stripes, which the start-up code relies on not being a warm start
 	for (unsigned i = 0; i < 0x10000; i++) {
 		m->ram[0][i] = m->ram[1][i] = i & 2 ? 0x00 : 0xFF;
@@ -1178,6 +1249,7 @@ void a2RunFrame(struct Apple2* a2, const struct A2Input* input) {
 	m->blockBusy -= m->blockBusy != 0;
 	a2->soundFrames = 0;
 	a2->frameDone = false;
+	plan(a2);
 	if (a2->model == A2_IIE) {
 		while (!a2->frameDone) {
 			a2CmosStep(a2, &m->cpu);
@@ -1187,6 +1259,7 @@ void a2RunFrame(struct Apple2* a2, const struct A2Input* input) {
 			a2CpuStep(a2, &m->cpu);
 		}
 	}
+	catchUp(a2);
 }
 
 uint32_t a2Color(unsigned index) {

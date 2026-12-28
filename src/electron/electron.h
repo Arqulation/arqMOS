@@ -77,6 +77,10 @@ struct Electron {
 	unsigned samples;
 	int16_t sound[ELK_MAX_SAMPLES];
 	uint8_t picture[ELK_HEIGHT][ELK_WIDTH];
+	// The dots of each byte shown, while the palette and the mode stay as they are
+	bool tilesStale;
+	bool tileMade[256];
+	uint8_t tiles[256][16];
 };
 
 void electronPower(struct Electron* m);

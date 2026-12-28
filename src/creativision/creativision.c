@@ -124,15 +124,19 @@ bool crvIsCartSize(size_t size) {
 		size == 0x4000 || size == 0x4800;
 }
 
-// The VDP brought up to the CPU
-static void crvVdpRun(struct Creativision* crv) {
-	while (crv->m.vdpBehind > 0) {
-		crv->m.vdpBehind -= (int64_t) crvVdpStep(crv) * 2000000;
-	}
+// How far the VDP may fall behind before the frame's interrupt is due, which is all it does by itself but the picture
+static void crvVdpPlan(struct Creativision* crv) {
+	crv->vdpDue = (int64_t) crvVdpQuiet(crv) * 2000000;
 }
 
-static void crvVdpSync(struct Creativision* crv) {
-	crvVdpRun(crv);
+// The VDP brought up to the CPU
+static __attribute__((noinline)) void crvVdpSync(struct Creativision* crv) {
+	struct CrvMachine* m = &crv->m;
+	while (m->vdpBehind > 0) {
+		uint32_t const clocks = (uint32_t) ((m->vdpBehind + 1999999) / 2000000);
+		m->vdpBehind -= (int64_t) (m->vdp.stage == 1 ? crvVdpDots(crv, clocks) : crvVdpStep(crv)) * 2000000;
+	}
+	crvVdpPlan(crv);
 }
 
 // The sound chip's READY, on the PIA's CB1: a change the CB1 edge chosen (CRB bit 1) waits for sets
@@ -393,9 +397,12 @@ void crvRunFrame(struct Creativision* crv, const bool held[CRV_INPUTS]) {
 	m->resetHeld = held[CRV_RESET];
 	crv->soundFrames = 0;
 	m->frameDone = 0;
+	crvVdpPlan(crv);
 	while (!m->frameDone) {
 		crvCpuStep(crv, &m->cpu);
-		crvVdpRun(crv);
+		if (m->vdpBehind > crv->vdpDue) {
+			crvVdpSync(crv);
+		}
 	}
 	for (int y = 0; y < CRV_HEIGHT; y++) {
 		memcpy(crv->picture + y * CRV_WIDTH, crv->canvas + y * TMS9918_DOTS + TMS9918_LEFT - CRV_BORDER, CRV_WIDTH);
