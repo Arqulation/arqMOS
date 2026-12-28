@@ -1,8 +1,9 @@
 # arqMOS
 
 A libretro core, with its own standalone app, for consoles and computers built on MOS Technology's 6502
-family: the Watara Supervision, the Bit Corporation Gamate, the TimeTop GameKing, the VTech CreatiVision, the Apple II, the
-Apple IIGS and the BBC Micro. For ARM and x86 handhelds.
+family: the Watara Supervision, the Bit Corporation Gamate, the TimeTop GameKing, the VTech
+CreatiVision, the Apple II and IIGS, the BBC Micro and Master 128, and the Acorn Electron. For ARM and x86
+handhelds.
 
 arqMOS began as a copy of arqNES, which ran the Supervision and the Gamate beside the NES. Their code
 moved here unchanged, and arqMOS plays them as arqNES did, frame for frame and sample for sample.
@@ -213,7 +214,7 @@ achievement hook (`app/`):
 64-bit ARM Linux in a Debian 11 container (Docker), with SDL2 built in.
 `arqulators/package/android/build.sh` makes the Android APK.
 
-Run `arq_mos game.sv` (or a `.ws`, `.bin`, `.zip` or `.7z` file), or drop a game on the window. Esc,
+Run `arq_mos game.sv` (or any other file it runs, or a `.zip` or `.7z`), or drop a game on the window. Esc,
 a controller's Hotkey + X or a right-click opens the menu. The keyboard plays with the arrow keys
 (D-pad), X and Z (A and B), S and A (turbo A and B), Enter and Backspace (Start and Select), and 1 and
 2 (L2 and R2). With a CreatiVision game it types on the console's keyboard instead (Shift and Ctrl are
@@ -251,7 +252,8 @@ at the top of `tests/coretest.c`.
   the GameKing 3's flash cartridges there. The LCD's speed isn't known, so it fades only as LCD Ghosting says.
 - CreatiVision: no cassette, printer or expansion modules (a program can't save to or load from
   tape), and the VDP's colours are the TMS9918A's for both regions.
-- BBC Micro: no saving to tape, second drive, add-on ROMs beside a disk or tape, or mouse, and no BBC Master or its programs.
+- BBC Micro: no saving to tape, second drive, add-on ROMs beside a disk or tape, or mouse. BBC Master: disks and
+  cartridges only (its tapes run on the Model B), and none of the Master Compact's own hardware.
 
 ## Credits
 
