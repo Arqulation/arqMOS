@@ -4,6 +4,7 @@
 #include "libretro.h"
 #include "apple2core.h"
 #include "bbccore.h"
+#include "osk.h"
 #include "linkmode.h"
 #include "options.h"
 #include "migrate.h"
@@ -157,13 +158,17 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"An AppleMouse II, moved by a mouse or the right stick. Off takes its card out. Applies on Restart.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_a2_osk", "On-Screen Keyboard", NULL,
-		"Select opens the Apple II's keyboard over the picture. A presses a key, and Y holds one down until it's pressed "
-		"again.",
+		"Select opens the Apple II's keyboard over the picture. Each stick moves over half of it and L2 and R2 type, or the "
+		"D-pad and A. Y holds a key down, X deletes and Start enters. On a touch screen, touch the keys.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_bbc_osk", "BBC Micro On-Screen Keyboard", "BBC On-Screen Keyboard",
-		"Select opens the BBC Micro's keyboard over the picture. A presses a key, and Y holds one down until it's pressed "
-		"again.",
+		"Select opens the BBC Micro's keyboard over the picture. Each stick moves over half of it and L2 and R2 type, or the "
+		"D-pad and A. Y holds a key down, X deletes and Start enters. On a touch screen, touch the keys.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_osk_thumbs", "Two-Thumb Typing", NULL,
+		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
+		"left half and A, B, X and Y over the right, L and R type, and L2 deletes.",
+		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
 	{ "arq_mos_bbc_plus1", "Electron Joystick", NULL,
 		"The Electron's Plus 1, which joysticks and cartridges plug into. Auto: with a cartridge. On: with a disk or tape "
 		"too, for those with a joystick. Applies on Restart.",
@@ -348,7 +353,7 @@ unsigned retro_api_version(void) {
 
 void retro_get_system_info(struct retro_system_info* info) {
 	memset(info, 0, sizeof(*info));
-	info->library_version = "1.2";
+	info->library_version = ARQ_MOS_VERSION;
 	// RetroArch unpacks archives itself, so achievements identify the game inside; a frontend that
 	// hands over a whole archive still has it opened here
 	info->library_name = "arqMOS";
@@ -416,6 +421,8 @@ static bool showOptions(void) {
 			show = any || a2cLoaded();
 		} else if (!strncmp(d->key, "arq_mos_bbc_", 12)) {
 			show = any || bbccLoaded();
+		} else if (!strcmp(d->key, "arq_mos_osk_thumbs")) {
+			show = any || a2cLoaded() || bbccLoaded();
 		} else if (!strcmp(d->key, "arq_mos_turbo_period") || !strcmp(d->key, "arq_mos_opposing") || !strcmp(d->key, "arq_mos_left_stick_dpad") ||
 			!strcmp(d->key, "arq_mos_channel_selection")) {
 			show = !a2cLoaded() && !bbccLoaded() && (!gkLoaded || strcmp(d->key, "arq_mos_channel_selection"));
@@ -595,7 +602,8 @@ static bool gamateSwitchStart(int port);
 
 static void readFastForward(void) {
 	static bool held;
-	bool now = !netplaySeen && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2) != 0;
+	// (R2 types while the on-screen keyboard is open)
+	bool now = !netplaySeen && !oskTakesPad() && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2) != 0;
 	// Gamates together: R2 changes the screens, and L2 fast-forwards as the L2 Button option says
 	if (gmLoaded && gmLinked) {
 		now = false;

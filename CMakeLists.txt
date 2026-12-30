@@ -70,6 +70,12 @@ target_link_libraries(bbcrun arq_mos m)
 add_executable(electronrun tests/electronrun.c)
 target_link_libraries(electronrun arq_mos m)
 
+# The version, as app.cmake has it
+file(STRINGS app.cmake ARQ_MOS_VERSION REGEX "^set\\(APP_VERSION ")
+string(REGEX REPLACE "^set\\(APP_VERSION (.*)\\)$" "\\1" ARQ_MOS_VERSION "${ARQ_MOS_VERSION}")
+set_source_files_properties(libretro/libretro.c PROPERTIES COMPILE_DEFINITIONS "ARQ_MOS_VERSION=\"${ARQ_MOS_VERSION}\"")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS app.cmake)
+
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)
 add_library(arq_mos_libretro SHARED libretro/libretro.c libretro/apple2core.c libretro/bbccore.c libretro/roms.c)

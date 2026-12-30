@@ -74,24 +74,25 @@ static const struct KeysHeld heldKeys[] = {
 // The keyboard on the screen, laid out as the IIe's
 #define K(label, row, x, width, key) { label, row, x, width, 0, key }
 static const struct OskKey keyboardKeys[] = {
-	K("ESC", 0, 0, 3, A2_KEY_ESC), K("1", 0, 3, 2, '1'), K("2", 0, 5, 2, '2'), K("3", 0, 7, 2, '3'), K("4", 0, 9, 2, '4'),
-	K("5", 0, 11, 2, '5'), K("6", 0, 13, 2, '6'), K("7", 0, 15, 2, '7'), K("8", 0, 17, 2, '8'), K("9", 0, 19, 2, '9'),
-	K("0", 0, 21, 2, '0'), K("-", 0, 23, 2, '-'), K("=", 0, 25, 2, '='), K("DEL", 0, 27, 4, A2_KEY_DELETE),
+	K("ESC", 0, 0, 3, A2_KEY_ESC), K("1\n!", 0, 3, 2, '1'), K("2\n@", 0, 5, 2, '2'), K("3\n#", 0, 7, 2, '3'), K("4\n$", 0, 9, 2, '4'),
+	K("5\n%", 0, 11, 2, '5'), K("6\n\3", 0, 13, 2, '6'), K("7\n&", 0, 15, 2, '7'), K("8\n*", 0, 17, 2, '8'), K("9\n(", 0, 19, 2, '9'),
+	K("0\n)", 0, 21, 2, '0'), K("-\n_", 0, 23, 2, '-'), K("=\n+", 0, 25, 2, '='), K("DEL", 0, 27, 4, A2_KEY_DELETE),
 	K("TAB", 1, 0, 4, A2_KEY_TAB), K("Q", 1, 4, 2, 'q'), K("W", 1, 6, 2, 'w'), K("E", 1, 8, 2, 'e'), K("R", 1, 10, 2, 'r'),
 	K("T", 1, 12, 2, 't'), K("Y", 1, 14, 2, 'y'), K("U", 1, 16, 2, 'u'), K("I", 1, 18, 2, 'i'), K("O", 1, 20, 2, 'o'),
-	K("P", 1, 22, 2, 'p'), K("[", 1, 24, 2, '['), K("]", 1, 26, 2, ']'), K("\\", 1, 28, 3, '\\'),
+	K("P", 1, 22, 2, 'p'), K("[\n\5", 1, 24, 2, '['), K("]\n\6", 1, 26, 2, ']'), K("\\\n|", 1, 28, 3, '\\'),
 	K("CTRL", 2, 0, 5, KEY_CONTROL), K("A", 2, 5, 2, 'a'), K("S", 2, 7, 2, 's'), K("D", 2, 9, 2, 'd'), K("F", 2, 11, 2, 'f'),
 	K("G", 2, 13, 2, 'g'), K("H", 2, 15, 2, 'h'), K("J", 2, 17, 2, 'j'), K("K", 2, 19, 2, 'k'), K("L", 2, 21, 2, 'l'),
-	K(";", 2, 23, 2, ';'), K("'", 2, 25, 2, '\''), K("RET", 2, 27, 4, A2_KEY_RETURN),
-	K("SHIFT", 3, 0, 6, KEY_SHIFT), K("Z", 3, 6, 2, 'z'), K("X", 3, 8, 2, 'x'), K("C", 3, 10, 2, 'c'), K("V", 3, 12, 2, 'v'),
-	K("B", 3, 14, 2, 'b'), K("N", 3, 16, 2, 'n'), K("M", 3, 18, 2, 'm'), K(",", 3, 20, 2, ','), K(".", 3, 22, 2, '.'),
-	K("/", 3, 24, 2, '/'), K("RESET", 3, 26, 5, KEY_RESET),
-	K("CAPS", 4, 0, 4, KEY_CAPS), K("GRV", 4, 4, 3, '`'), K("OPEN", 4, 7, 4, KEY_BUTTON0), K("SPACE", 4, 11, 7, ' '),
+	K(";\n:", 2, 23, 2, ';'), K("'\n\"", 2, 25, 2, '\''), K("RET", 2, 27, 4, A2_KEY_RETURN),
+	K("SHIFT\n\1", 3, 0, 6, KEY_SHIFT), K("Z", 3, 6, 2, 'z'), K("X", 3, 8, 2, 'x'), K("C", 3, 10, 2, 'c'), K("V", 3, 12, 2, 'v'),
+	K("B", 3, 14, 2, 'b'), K("N", 3, 16, 2, 'n'), K("M", 3, 18, 2, 'm'), K(",\n<", 3, 20, 2, ','), K(".\n>", 3, 22, 2, '.'),
+	K("/\n?", 3, 24, 2, '/'), K("RESET", 3, 26, 5, KEY_RESET),
+	K("CAPS", 4, 0, 4, KEY_CAPS), K("`\n\4", 4, 4, 3, '`'), K("OPEN", 4, 7, 4, KEY_BUTTON0), K("SPACE", 4, 11, 7, ' '),
 	K("SOLID", 4, 18, 5, KEY_BUTTON1), K("{", 4, 23, 2, A2_KEY_LEFT), K("}", 4, 25, 2, A2_KEY_RIGHT),
 	K("~", 4, 27, 2, A2_KEY_DOWN), K("^", 4, 29, 2, A2_KEY_UP),
 };
 #undef K
-static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
+static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys),
+	"{", "RET" };
 
 // The pad's buttons with a key of their own
 static const struct {
@@ -191,6 +192,8 @@ void a2cReadOptions(void) {
 	oskWanted = !optionIs(environ_cb, "arq_mos_a2_osk", "disabled");
 	static const struct OskPage* const pages[] = { &keyboardPage };
 	oskUse(pages, oskWanted ? 1 : 0);
+	oskSquarePixels(true);  // (560 by 384 on a 4:3 screen: nearly)
+	oskPadThumbs(optionIs(environ_cb, "arq_mos_osk_thumbs", "buttons"));
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
 	}
@@ -522,15 +525,7 @@ static void readInput(struct A2Input* input, retro_input_state_t state, retro_in
 		}
 	}
 	if (oskHas()) {
-		const bool* const p = pads[0];
-		unsigned held = p[RETRO_DEVICE_ID_JOYPAD_SELECT] ? OSK_TOGGLE | OSK_HOLDING : 0u;
-		if (oskTakesPad()) {
-			held |= (p[RETRO_DEVICE_ID_JOYPAD_UP] ? OSK_UP : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_DOWN] ? OSK_DOWN : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_LEFT] ? OSK_LEFT : 0u) | (p[RETRO_DEVICE_ID_JOYPAD_RIGHT] ? OSK_RIGHT : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_A] || p[RETRO_DEVICE_ID_JOYPAD_B] ? OSK_PRESS : 0u) |
-				(p[RETRO_DEVICE_ID_JOYPAD_Y] ? OSK_LATCH : 0u);
-		}
-		oskUpdate(held);
+		oskUpdate(oskButtons(state, 0, pads[0][RETRO_DEVICE_ID_JOYPAD_SELECT]));
 		oskForEachDown(pressOsk);
 	}
 	bool const taken = oskTakesPad();
@@ -565,11 +560,12 @@ static void readInput(struct A2Input* input, retro_input_state_t state, retro_in
 		stickMoves[axis] += past / 16 * (past < 0 ? -past : past) / 32768;
 		int const steps = stickMoves[axis] / 256;
 		stickMoves[axis] -= steps * 256;
-		moves[axis] = steps + state(0, RETRO_DEVICE_MOUSE, 0, axis ? RETRO_DEVICE_ID_MOUSE_Y : RETRO_DEVICE_ID_MOUSE_X);
+		// (A finger on the on-screen keyboard may be the mouse too)
+		moves[axis] = taken ? 0 : steps + state(0, RETRO_DEVICE_MOUSE, 0, axis ? RETRO_DEVICE_ID_MOUSE_Y : RETRO_DEVICE_ID_MOUSE_X);
 	}
 	input->mouseX = moves[0];
 	input->mouseY = moves[1];
-	input->mouseButton = pressed[KEY_MOUSE] || state(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT);
+	input->mouseButton = pressed[KEY_MOUSE] || (!taken && state(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT));
 	input->shift = pressed[KEY_SHIFT];
 	input->control = pressed[KEY_CONTROL];
 	input->caps = pressed[KEY_CAPS];

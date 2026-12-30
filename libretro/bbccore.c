@@ -100,21 +100,39 @@ static const struct { uint8_t bbc, key, with; } electronKeys[] = {
 static const struct OskKey keyboardKeys[] = {
 	K("F0", 0, 1, 3, 0x20), K("F1", 0, 4, 3, 0x71), K("F2", 0, 7, 3, 0x72), K("F3", 0, 10, 3, 0x73), K("F4", 0, 13, 3, 0x14), K("F5", 0, 16, 3, 0x74),
 	K("F6", 0, 19, 3, 0x75), K("F7", 0, 22, 3, 0x16), K("F8", 0, 25, 3, 0x76), K("F9", 0, 28, 3, 0x77), K("BRK", 0, 31, 4, BK_BREAK),
-	K("ESC", 1, 0, 3, BK_ESCAPE), K("1", 1, 3, 2, 0x30), K("2", 1, 5, 2, 0x31), K("3", 1, 7, 2, 0x11), K("4", 1, 9, 2, 0x12), K("5", 1, 11, 2, 0x13),
-	K("6", 1, 13, 2, 0x34), K("7", 1, 15, 2, 0x24), K("8", 1, 17, 2, 0x15), K("9", 1, 19, 2, 0x26), K("0", 1, 21, 2, 0x27), K("-", 1, 23, 2, 0x17),
-	K("HAT", 1, 25, 3, 0x18), K("\\", 1, 28, 2, 0x78), K("{", 1, 30, 2, BK_LEFT), K("}", 1, 32, 2, BK_RIGHT),
+	K("ESC", 1, 0, 3, BK_ESCAPE), K("1\n!", 1, 3, 2, 0x30), K("2\n\"", 1, 5, 2, 0x31), K("3\n#", 1, 7, 2, 0x11), K("4\n$", 1, 9, 2, 0x12), K("5\n%", 1, 11, 2, 0x13),
+	K("6\n&", 1, 13, 2, 0x34), K("7\n'", 1, 15, 2, 0x24), K("8\n(", 1, 17, 2, 0x15), K("9\n)", 1, 19, 2, 0x26), K("0", 1, 21, 2, 0x27), K("-\n=", 1, 23, 2, 0x17),
+	K("\3\n\4", 1, 25, 3, 0x18), K("\\\n|", 1, 28, 2, 0x78), K("{", 1, 30, 2, BK_LEFT), K("}", 1, 32, 2, BK_RIGHT),
 	K("TAB", 2, 0, 4, BK_TAB), K("Q", 2, 4, 2, 0x10), K("W", 2, 6, 2, 0x21), K("E", 2, 8, 2, 0x22), K("R", 2, 10, 2, 0x33), K("T", 2, 12, 2, 0x23),
-	K("Y", 2, 14, 2, 0x44), K("U", 2, 16, 2, 0x35), K("I", 2, 18, 2, 0x25), K("O", 2, 20, 2, 0x36), K("P", 2, 22, 2, 0x37), K("AT", 2, 24, 2, 0x47),
-	K("[", 2, 26, 2, 0x38), K("UND", 2, 28, 3, 0x28), K("^", 2, 31, 2, BK_UP), K("~", 2, 33, 2, BK_DOWN),
+	K("Y", 2, 14, 2, 0x44), K("U", 2, 16, 2, 0x35), K("I", 2, 18, 2, 0x25), K("O", 2, 20, 2, 0x36), K("P", 2, 22, 2, 0x37), K("@", 2, 24, 2, 0x47),
+	K("[\n\5", 2, 26, 2, 0x38), K("_", 2, 28, 3, 0x28), K("^", 2, 31, 2, BK_UP), K("~", 2, 33, 2, BK_DOWN),
 	K("CAP", 3, 0, 3, BK_CAPS), K("CTL", 3, 3, 3, BK_CTRL), K("A", 3, 6, 2, 0x41), K("S", 3, 8, 2, 0x51), K("D", 3, 10, 2, 0x32), K("F", 3, 12, 2, 0x43),
-	K("G", 3, 14, 2, 0x53), K("H", 3, 16, 2, 0x54), K("J", 3, 18, 2, 0x45), K("K", 3, 20, 2, 0x46), K("L", 3, 22, 2, 0x56), K(";", 3, 24, 2, 0x57),
-	K(":", 3, 26, 2, 0x48), K("]", 3, 28, 2, 0x58), K("RETURN", 3, 30, 5, BK_RETURN),
-	K("SHIFT", 4, 0, 5, BK_SHIFT), K("Z", 4, 5, 2, 0x61), K("X", 4, 7, 2, 0x42), K("C", 4, 9, 2, 0x52), K("V", 4, 11, 2, 0x63), K("B", 4, 13, 2, 0x64),
-	K("N", 4, 15, 2, 0x55), K("M", 4, 17, 2, 0x65), K(",", 4, 19, 2, 0x66), K(".", 4, 21, 2, 0x67), K("/", 4, 23, 2, 0x68),
+	K("G", 3, 14, 2, 0x53), K("H", 3, 16, 2, 0x54), K("J", 3, 18, 2, 0x45), K("K", 3, 20, 2, 0x46), K("L", 3, 22, 2, 0x56), K(";\n+", 3, 24, 2, 0x57),
+	K(":\n*", 3, 26, 2, 0x48), K("]\n\6", 3, 28, 2, 0x58), K("RETURN", 3, 30, 5, BK_RETURN),
+	K("SHIFT\n\1", 4, 0, 5, BK_SHIFT), K("Z", 4, 5, 2, 0x61), K("X", 4, 7, 2, 0x42), K("C", 4, 9, 2, 0x52), K("V", 4, 11, 2, 0x63), K("B", 4, 13, 2, 0x64),
+	K("N", 4, 15, 2, 0x55), K("M", 4, 17, 2, 0x65), K(",\n<", 4, 19, 2, 0x66), K(".\n>", 4, 21, 2, 0x67), K("/\n?", 4, 23, 2, 0x68),
 	K("SPACE", 4, 25, 4, BK_SPACE), K("DEL", 4, 29, 3, BK_DELETE), K("CPY", 4, 32, 3, BK_COPY),
 };
 #undef K
-static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
+enum { KEYBOARD_KEYS = sizeof(keyboardKeys) / sizeof(*keyboardKeys) };
+static const struct OskPage keyboardPage = { "KEYBOARD", keyboardKeys, KEYBOARD_KEYS, "DEL", "RETURN" };
+
+// The Electron's has the same keys, but some type something else with Shift: those signs are on its 0, arrows and Copy
+static const struct OskPage* electronPage(void) {
+	static const struct { uint8_t key; const char* label; } differ[] = {
+		{ 0x27, "0\n@" }, { 0x18, "\3" }, { 0x78, "\\" }, { 0x38, "[" }, { 0x58, "]" }, { BK_LEFT, "{\n\3" }, { BK_RIGHT, "}\n|" },
+		{ BK_DOWN, "~\n_" }, { BK_COPY, "CPY\n[" },
+	};
+	static struct OskKey keys[KEYBOARD_KEYS];
+	static const struct OskPage page = { "KEYBOARD", keys, KEYBOARD_KEYS, "DEL", "RETURN" };
+	memcpy(keys, keyboardKeys, sizeof(keys));
+	for (unsigned i = 0; i < KEYBOARD_KEYS; i++) {
+		for (size_t d = 0; d < sizeof(differ) / sizeof(*differ); d++) {
+			keys[i].label = keys[i].code == differ[d].key ? differ[d].label : keys[i].label;
+		}
+	}
+	return &page;
+}
 
 // Controller 1's buttons, each with a key: at first those most games have, Z, X, : and / to move and Return to fire
 static const struct {
@@ -222,8 +240,10 @@ void bbccReadOptions(void) {
 	protectOption = !protect || !strcmp(protect, "auto") ? -1 : !strcmp(protect, "enabled");
 	protectDisk();
 	bbc.tapeSpeed = electron.tapeSpeed = optionIs(environ_cb, "arq_mos_bbc_tape", "original") ? 1 : 8;
-	static const struct OskPage* const pages[] = { &keyboardPage };
+	const struct OskPage* const pages[] = { isElectron ? electronPage() : &keyboardPage };
 	oskUse(pages, optionIs(environ_cb, "arq_mos_bbc_osk", "disabled") ? 0 : 1);
+	oskSquarePixels(false);
+	oskPadThumbs(optionIs(environ_cb, "arq_mos_osk_thumbs", "buttons"));
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
 	}
@@ -630,14 +650,7 @@ static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 		pad[id] = state(0, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 	}
 	if (oskHas()) {
-		unsigned held = pad[RETRO_DEVICE_ID_JOYPAD_SELECT] ? OSK_TOGGLE | OSK_HOLDING : 0u;
-		if (oskTakesPad()) {
-			held |= (pad[RETRO_DEVICE_ID_JOYPAD_UP] ? OSK_UP : 0u) | (pad[RETRO_DEVICE_ID_JOYPAD_DOWN] ? OSK_DOWN : 0u) |
-				(pad[RETRO_DEVICE_ID_JOYPAD_LEFT] ? OSK_LEFT : 0u) | (pad[RETRO_DEVICE_ID_JOYPAD_RIGHT] ? OSK_RIGHT : 0u) |
-				(pad[RETRO_DEVICE_ID_JOYPAD_A] || pad[RETRO_DEVICE_ID_JOYPAD_B] ? OSK_PRESS : 0u) |
-				(pad[RETRO_DEVICE_ID_JOYPAD_Y] ? OSK_LATCH : 0u);
-		}
-		oskUpdate(held);
+		oskUpdate(oskButtons(state, 0, pad[RETRO_DEVICE_ID_JOYPAD_SELECT]));
 		oskForEachDown(pressOsk);
 	}
 	bool const taken = oskTakesPad();

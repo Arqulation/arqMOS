@@ -129,14 +129,14 @@ BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm`, `.adl` or
 | Apple II: D-pad or left stick, B, A | The joystick, button 0 (Open Apple), button 1 (Solid Apple); controller 2 is the second joystick, its B button 2 |
 | Apple II: Start, X, Y, L, R | Return, Space, Esc, 1 and 2, or the keys chosen in Input: Keys, which has every button but Select and R2 |
 | Apple II: right stick, R3 | The mouse and its button, as a real mouse is |
-| Apple II: Select | The keyboard on the screen: A presses a key, and Y holds one until it's pressed again |
+| Apple II: Select | The keyboard on the screen: each stick moves over half of it and L2 and R2 type, or the D-pad and A. Y holds a key, X deletes and Start enters. Fingers type on a touch screen, and Two-Thumb Typing is for a controller without sticks |
 | Apple II: keyboard | Its own keys; Backspace is the left arrow, Alt is Open and Solid Apple, F10 is Reset |
 | BBC Micro: D-pad, B, A, Start | The Z, X, : and / keys, Return, Space and Space, or the keys chosen in Input: Keys, which has every button but Select and R2 |
 | BBC Micro: X, Y, L, R | Shift, Escape, 1 and 2, chosen the same way |
 | BBC Micro: left stick, A or B | The joystick and its button; controller 2's is the second. The Electron's too, with a Plus 1 |
 | BBC Micro: Select | The keyboard on the screen, as the Apple II's |
 | BBC Micro: keyboard | Its own keys; F10 is f0, End is Copy, left Alt is Shift Lock and F12 is Break |
-| R2 | Fast-forward while held; with two Gamates together, the next screen layout |
+| R2 | Fast-forward while held, except with the on-screen keyboard open; with two Gamates together, the next screen layout |
 | L2 | With two Gamates together, fast-forward or the previous screen layout (L2 Button) |
 | Left stick | The D-pad too, unless Left Stick as D-Pad is off |
 
@@ -166,6 +166,7 @@ for `arq_nes_`.
 | | Apple II Mouse (applies on Restart) | On, Off |
 | | On-Screen Keyboard (Apple II) | On, Off |
 | | BBC Micro On-Screen Keyboard | On, Off |
+| | Two-Thumb Typing (on-screen keyboards) | Sticks, Buttons |
 | | Electron Joystick (applies on Restart) | Auto, On |
 | Input: Keys | A key for each of twelve buttons (Apple II) | None, or any key, or the mouse's button |
 | | A key for each of fourteen buttons (BBC Micro) | None, or any key |

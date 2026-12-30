@@ -232,6 +232,13 @@ static int16_t inputState(unsigned port, unsigned device, unsigned index, unsign
 		sscanf(getenv("CORETEST_LEFT"), "%d,%d,%u,%u", &x, &y, &from, &to);
 		return frame < from || frame >= to ? 0 : id == RETRO_DEVICE_ID_ANALOG_X ? x : y;
 	}
+	// CORETEST_RIGHT="x,y[,from,to]": the right stick, the same way
+	if (getenv("CORETEST_RIGHT") && device == RETRO_DEVICE_ANALOG && index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
+		int x = 0, y = 0;
+		unsigned from = 0, to = ~0u;
+		sscanf(getenv("CORETEST_RIGHT"), "%d,%d,%u,%u", &x, &y, &from, &to);
+		return frame < from || frame >= to ? 0 : id == RETRO_DEVICE_ID_ANALOG_X ? x : y;
+	}
 	if (device == RETRO_DEVICE_LIGHTGUN && getenv("CORETEST_AIM")) {
 		int x = 0, y = 0;
 		sscanf(getenv("CORETEST_AIM"), "%d,%d", &x, &y);
