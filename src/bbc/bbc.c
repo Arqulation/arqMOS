@@ -451,7 +451,8 @@ static inline __attribute__((always_inline)) void videoStep(struct Bbc* m, unsig
 // Characters that only follow the last, up to n of them: no sync, edge or cursor. How many there were
 static inline __attribute__((always_inline)) unsigned videoPlain(struct Bbc* m, unsigned n, unsigned width) {
 	struct Mc6845* const c = &m->crtc;
-	if (c->hsync | c->cursor | m->cursor | m->overText) {
+	// (In a line's first three this 6845 settles how the line ends)
+	if (c->hsync | c->cursor | m->cursor | m->overText | (c->column < 3)) {
 		return 0;
 	}
 	unsigned const last = (c->regs[0] - c->column) & 255, edge = (c->regs[1] - c->column - 1) & 255, sync = (c->regs[2] - c->column - 1) & 255;
