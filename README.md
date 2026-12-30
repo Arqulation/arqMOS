@@ -49,10 +49,10 @@ BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm`, `.adl` or
   and before, a device that joined is player 2), or one chosen player's with Screen Layout Control.
   Switch Controller Combo (Start + L2 + R2) moves controller 1 to the other Gamate outside netplay,
   and Show Player Numbers marks each screen P1 or P2. Separate runs one Gamate per device over
-  netplay's packets (both players pick it before the game starts), with Gamate Link Timing: Standard,
-  each at its own pace, smooth for games that wait for each other; or Exact, both
-  running half a frame at a time, swapping what they sent and running it again with that, so the games
-  play as on the cable and the network only slows them (full speed at a few milliseconds each way).
+  netplay's packets (both players pick it before the game starts), with Gamate Link Timing: Exact,
+  the default, both running half a frame at a time, swapping what they sent and running it again with
+  that, so the games play as on the cable and the network only slows them (full speed at a few
+  milliseconds each way); or Standard, each at its own pace, where some two-player games may not start.
 - TimeTop GameKing and GameKing 3 games (`.bin`, `.gk` or `.gk3`), with the console's BIOS in the system
   folder: MAME's `gm218.bin` (loose or in `gameking.zip`) and `gm220.bin` (loose or in `gamekin3.zip`).
   Its ST2204 (a 65C02 with banking, timers, DMA and an 8-bit DAC, which plays all of its sound), the GameKing's
@@ -170,7 +170,7 @@ for `arq_nes_`.
 | Input: Keys | A key for each of twelve buttons (Apple II) | None, or any key, or the mouse's button |
 | | A key for each of fourteen buttons (BBC Micro) | None, or any key |
 | Link | Link Mode | Off, Together, Separate |
-| | Gamate Link Timing | Standard, Exact |
+| | Gamate Link Timing | Exact, Standard |
 | | Screen Layout | Side by Side, Top and Bottom, Player 1 Only, Player 2 Only |
 | | L2 Button | Fast-Forward, Previous Layout |
 | | Screen Layout Control | Auto, Player 1, Player 2 |

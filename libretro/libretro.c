@@ -200,9 +200,9 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"netplay, set when the game starts, and most link games play badly this way over Wi-Fi; Off: one Gamate.",
 		NULL, "link", { { "together", "Together" }, { "separate", "Separate" }, { "off", "Off" }, { NULL, NULL } }, "off" },
 	{ "arq_mos_gm_link_timing", "Gamate Link Timing", "Gamate Timing",
-		"Standard keeps full speed, but a slow network can make a game drop the link; Exact keeps the two in step, "
-		"and slows down instead. Both players pick the same, and it applies when the game starts.",
-		NULL, "link", { { "standard", "Standard" }, { "exact", "Exact" }, { NULL, NULL } }, "standard" },
+		"Exact keeps the two in step, as on the cable, and a slow network slows the game down; Standard keeps full "
+		"speed, but some two-player games may not start. Both players pick the same, and it applies when the game starts.",
+		NULL, "link", { { "exact", "Exact" }, { "standard", "Standard" }, { NULL, NULL } }, "exact" },
 	{ "arq_mos_gm_link_screen", "Screen Layout", NULL,
 		"How the screens are arranged. R2 changes it while playing.",
 		NULL, "link", { { "side by side", "Side by Side" }, { "top and bottom", "Top and Bottom" },
@@ -1704,7 +1704,7 @@ static bool loadGamate(const uint8_t* data, size_t size) {
 	gmSessionTag = 0;
 	gmJoined = false;
 	readGamateLink(true);
-	gamateNetplay(optionIs(environ_cb, "arq_mos_gm_link", "separate"), optionIs(environ_cb, "arq_mos_gm_link_timing", "exact"));
+	gamateNetplay(optionIs(environ_cb, "arq_mos_gm_link", "separate"), !optionIs(environ_cb, "arq_mos_gm_link_timing", "standard"));
 	readInputOptions();
 	readSupervisionOptions();
 	showOptions();
