@@ -1214,7 +1214,8 @@ static const struct { unsigned key; int input; } crvKeyboard[] = {
 
 // The keyboard's keys as its callback last gave them. A key plays only while the callback has it down
 // and it's held, so where a frontend has the keyboard play the buttons instead (the app's Buttons, not
-// its Typing), its keys don't also press the console's.
+// its Typing), its keys don't also press the console's. In netplay the callback only has this device's
+// keys, so there each player's count as input_state has them, the same on every device.
 static bool crvKeyDown[RETROK_LAST];
 static bool crvKeyCallback;
 
@@ -1232,7 +1233,7 @@ static int16_t typedState(unsigned port, unsigned device, unsigned index, unsign
 		crvKeyDown[id < RETROK_LAST ? id : 0] = false;
 		return 0;
 	}
-	return !crvKeyCallback || (id < RETROK_LAST && crvKeyDown[id]);
+	return !crvKeyCallback || netplaySeen || (id < RETROK_LAST && crvKeyDown[id]);
 }
 
 static void askForKeyboard(void) {
@@ -1286,7 +1287,7 @@ static void runCreativision(void) {
 		unsigned const key = crvKeyboard[i].key;
 		if (!input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, key)) {
 			crvKeyDown[key] = false;
-		} else if (crvKeyDown[key] || !crvKeyCallback) {
+		} else if (crvKeyDown[key] || !crvKeyCallback || netplaySeen) {
 			held[crvKeyboard[i].input] = true;
 		}
 	}
