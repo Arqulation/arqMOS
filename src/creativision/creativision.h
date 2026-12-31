@@ -58,6 +58,8 @@ struct CrvMachine {
 	// The PIA: each port's output and direction registers and control register, the CB1 flag, and the
 	// sound chip's READY on CB1
 	uint8_t ora, ddra, cra, orb, ddrb, crb, irqB1, ready;
+	// Frames run, for the turbo buttons (in what was padding, 0 in older states)
+	uint16_t turboFrames;
 	// Cycles until the sound chip has taken the byte written to it (READY low meanwhile)
 	int32_t busy;
 	// The keys held, a byte of lines for each row and line (set before each frame), and the Reset key
@@ -74,6 +76,8 @@ struct CrvMachine {
 	// starts with a noise period of 0 and keeps it until then)
 	uint8_t noiseSet;
 };
+
+_Static_assert(sizeof(struct CrvMachine) == 17632, "states of older versions load");
 
 struct Creativision {
 	struct CrvMachine m;

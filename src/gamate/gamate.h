@@ -51,6 +51,8 @@ struct GmMachine {
 	// The link port: the byte being sent, the bits coming in and how many, the last byte received, and
 	// the bits gone out (for the network) and how many.
 	uint8_t txData, rxShift, rxBits, rxData, outShift, outBits;
+	// Frames run, for the turbo buttons (in what was padding, 0 in older states).
+	uint16_t turboFrames;
 	// Cycles run in the frame and to the next timer IRQ (and whether it's waiting); the LCD's pass next.
 	int32_t frameCycles, irqLeft, irqPending, line;
 	// Cycles the CPU waits after a reset (a second Gamate switched on after the first).
@@ -58,6 +60,8 @@ struct GmMachine {
 	// The sound: cycles towards the next tick and sample, and the ticks being summed.
 	int32_t soundCycles, sumLeft, sumRight, summed;
 };
+
+_Static_assert(sizeof(struct GmMachine) == 17520, "states of older versions load");
 
 struct Gamate {
 	struct GmMachine m;

@@ -27,6 +27,8 @@ enum {
 struct SvSquare {
 	uint8_t reg[4];
 	uint8_t on, waveform, volume;
+	// Not the channel's: half of the frames run, for the turbo buttons (in what was padding, 0 in older states)
+	uint8_t frames;
 	uint16_t size, pos, count;
 };
 
@@ -63,6 +65,8 @@ struct SvMachine {
 	// The sound tick being summed for the next sample.
 	int32_t sumLeft, sumRight, summed;
 };
+
+_Static_assert(sizeof(struct SvMachine) == 24700, "states of older versions load");
 
 struct Supervision {
 	struct SvMachine m;

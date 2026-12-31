@@ -479,6 +479,8 @@ void retro_reset(void) {
 static int turboPeriod = 4;
 static bool allowOpposing;
 static bool leftStickDpad;
+// The frame for the turbo buttons, from the machine's state: so the same on each device in netplay, and in
+// run-ahead and rewind
 static unsigned turboFrame;
 
 // Names each button for the frontend's controls menu, the left stick as the D-pad while Left Stick as
@@ -795,7 +797,10 @@ static void showLcd(const uint8_t* picture, int width, int height, void (*decora
 // A Supervision frame: the pad's buttons (with turbo and the left stick) as the Supervision's.
 static void runSupervision(void) {
 	input_poll_cb();
-	turboFrame++;
+	struct SvSquare* const count = supervision.m.square;
+	turboFrame = (count[0].frames | (unsigned) count[1].frames << 8) + 1;
+	count[0].frames = (uint8_t) turboFrame;
+	count[1].frames = (uint8_t) (turboFrame >> 8);
 	readFastForward();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
@@ -818,7 +823,7 @@ static void runSupervision(void) {
 // A GameKing frame: the pad's buttons as its, Start and Select the other way round on the GameKing 3
 static void runGameKing(void) {
 	input_poll_cb();
-	turboFrame++;
+	turboFrame = (unsigned) (gameKing.m.now / (gameKing.clock / 60)) + 1;
 	readFastForward();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
@@ -1110,7 +1115,7 @@ static void numberGamates(void) {
 // both Gamates, controller 2 the second's
 static void runGamate(void) {
 	input_poll_cb();
-	turboFrame++;
+	turboFrame = ++gamate.m.turboFrames;
 	readFastForward();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
@@ -1255,7 +1260,7 @@ static void runComputer(void) {
 // R the keys most games ask for, L3 the console's Reset key; and the keyboard's keys.
 static void runCreativision(void) {
 	input_poll_cb();
-	turboFrame++;
+	turboFrame = ++creativision.m.turboFrames;
 	readFastForward();
 	bool updated = false;
 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
