@@ -9,7 +9,7 @@
 #include "electron/electron.h"
 #include "keys.h"
 #include "options.h"
-#include "osk.h"
+#include "oskline.h"
 #include "roms.h"
 #include "tapes.h"
 
@@ -704,6 +704,23 @@ static void readInput(retro_input_state_t state, retro_input_state_t keyboard) {
 	}
 }
 
+static void draw(unsigned width, unsigned height) {
+	colorsPut(video, isElectron ? electron.picture[0] : bbc.picture[0], width * height, colors);
+}
+
+// Where the line being typed ends in the picture: the row the OS's text cursor is on (&319) in its mode (&355). A game
+// with a screen of its own has the 6845's cursor off, or on the Electron another mode than the OS thinks
+static unsigned typedLine(void) {
+	const uint8_t* const ram = isElectron ? electron.ram : bbc.ram;
+	uint8_t const row = ram[0x319], mode = ram[0x355] & 7;
+	if (isElectron ? (electron.control >> 3 & 7) != mode : (bbc.crtc.regs[10] & 0x60) == 0x20) {
+		return 0;
+	}
+	bool const tall = mode == 3 || mode >= 6;
+	enum { MARGIN = 16 };
+	return row < (tall ? 25 : 32) ? MARGIN + (row + 1u) * (tall ? 20 : 16) : 0;
+}
+
 void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_input_state_t state, retro_input_state_t keyboard) {
 	readInput(state, keyboard);
 	// Break works as the key is let go
@@ -740,9 +757,8 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 		show(NULL, BBC_WIDTH, BBC_HEIGHT, BBC_WIDTH * sizeof(uint16_t));
 		return;
 	}
-	const uint8_t* const from = isElectron ? electron.picture[0] : bbc.picture[0];
-	colorsPut(video, from, BBC_WIDTH * BBC_HEIGHT, colors);
-	oskDraw(video, BBC_WIDTH, BBC_WIDTH, BBC_HEIGHT);
+	draw(BBC_WIDTH, BBC_HEIGHT);
+	oskDrawBelow(video, BBC_WIDTH, BBC_HEIGHT, typedLine(), draw);
 	show(video, BBC_WIDTH, BBC_HEIGHT, BBC_WIDTH * sizeof(uint16_t));
 }
 

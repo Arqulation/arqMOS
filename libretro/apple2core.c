@@ -9,7 +9,7 @@
 #include "disks.h"
 #include "keys.h"
 #include "options.h"
-#include "osk.h"
+#include "oskline.h"
 #include "roms.h"
 
 #include <file/archive_file.h>
@@ -593,6 +593,13 @@ static void draw(unsigned width, unsigned height) {
 	}
 }
 
+// Where the line being typed ends in the picture: the row the ROM's text cursor is on ($25), with text at the bottom
+static unsigned typedLine(void) {
+	bool const text = isGs ? gs.height == A2C_HEIGHT / 2 && (gs.m.text || gs.m.mixed) : a2.m.text || a2.m.mixed;
+	uint8_t const row = isGs ? gs.m.ram[0][0x25] : a2.m.ram[0][0x25];
+	return text && row < 24 ? (row + 1u) * 16 : 0;
+}
+
 void a2cRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_input_state_t state, retro_input_state_t typed) {
 	struct A2Input input;
 	readInput(&input, state, typed);
@@ -632,7 +639,7 @@ void a2cRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_
 		return;
 	}
 	draw(width, height);
-	oskDraw(video, width, width, height);
+	oskDrawBelow(video, width, height, typedLine(), draw);
 	show(video, width, height, width * sizeof(uint16_t));
 }
 
