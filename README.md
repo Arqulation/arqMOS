@@ -126,6 +126,7 @@ BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm`, `.adl` or
 | CreatiVision: B, A | Button 1 (Shift), button 2 (Cnt'l); the second pad's on controller 2 |
 | CreatiVision: Start, Select, L, R | The RET'N, space, 1 and 2 keys; the frontend's keyboard has all the keys |
 | CreatiVision: L3 | The Reset key (F10 on the keyboard) |
+| CreatiVision: R3 | The keyboard on the screen, as the Apple II's (Select): X is its left arrow, which goes back a letter |
 | Apple II: D-pad or left stick, B, A | The joystick, button 0 (Open Apple), button 1 (Solid Apple); controller 2 is the second joystick, its B button 2 |
 | Apple II: Start, X, Y, L, R | Return, Space, Esc, 1 and 2, or the keys chosen in Input: Keys, which has every button but Select and R2 |
 | Apple II: right stick, R3 | The mouse and its button, as a real mouse is |
@@ -143,7 +144,7 @@ BBC Micro's or Electron's, as a tape (`.uef`) is, or (`.adf`, `.adm`, `.adl` or
 ## Options
 
 The menu shows only the options that do something for the game loaded: the Apple II's and the BBC Micro's only for their disks,
-CreatiVision Region and Sound Chip Clicks only for the CreatiVision, the LCD options only for the handhelds, Multicart Game only for
+CreatiVision Region, Sound Chip Clicks and On-Screen Keyboard only for the CreatiVision, the LCD options only for the handhelds, Multicart Game only for
 a Supervision multicart, the link options only for the Gamate (Screen Layout and the rest only with
 Link Mode Together, Gamate Link Timing only with Separate), and each console's channel switches only
 with Channel Selection on. Each Supervision and Gamate option's key is arqNES's for it, with `arq_mos_`
@@ -166,7 +167,11 @@ for `arq_nes_`.
 | | Apple II Mouse (applies on Restart) | On, Off |
 | | On-Screen Keyboard (Apple II) | On, Off |
 | | BBC Micro On-Screen Keyboard | On, Off |
+| | CreatiVision On-Screen Keyboard | On, Off |
 | | Two-Thumb Typing (on-screen keyboards) | Sticks, Buttons |
+| | Keyboard Typing Buttons (on-screen keyboards; Auto is L2 and R2 with sticks, L and R for Two-Thumb Typing's Buttons) | Auto, L and R, L2 and R2 |
+| | Keyboard Opacity (on-screen keyboards) | 50%, 10% to 100% in steps of 10 |
+| | Keyboard Position (on-screen keyboards) | Bottom, Top |
 | | Electron Joystick (applies on Restart) | Auto, On |
 | Input: Keys | A key for each of twelve buttons (Apple II) | None, or any key, or the mouse's button |
 | | A key for each of fourteen buttons (BBC Micro) | None, or any key |

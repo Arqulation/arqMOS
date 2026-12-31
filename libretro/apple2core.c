@@ -193,7 +193,7 @@ void a2cReadOptions(void) {
 	static const struct OskPage* const pages[] = { &keyboardPage };
 	oskUse(pages, oskWanted ? 1 : 0);
 	oskSquarePixels(true);  // (560 by 384 on a 4:3 screen: nearly)
-	oskPadThumbs(optionIs(environ_cb, "arq_mos_osk_thumbs", "buttons"));
+	oskReadOptions(environ_cb);
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
 	}
@@ -639,7 +639,7 @@ void a2cRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro_
 		return;
 	}
 	draw(width, height);
-	oskDrawBelow(video, width, height, typedLine(), draw);
+	oskDrawBeside(video, width, height, typedLine(), draw);
 	show(video, width, height, width * sizeof(uint16_t));
 }
 

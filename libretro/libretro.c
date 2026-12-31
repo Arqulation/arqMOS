@@ -5,6 +5,7 @@
 #include "apple2core.h"
 #include "bbccore.h"
 #include "osk.h"
+#include "oskline.h"
 #include "linkmode.h"
 #include "options.h"
 #include "migrate.h"
@@ -165,10 +166,24 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		"Select opens the BBC Micro's keyboard over the picture. Each stick moves over half of it and L2 and R2 type, or the "
 		"D-pad and A. Y holds a key down, X deletes and Start enters. On a touch screen, touch the keys.",
 		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
+	{ "arq_mos_crv_osk", "CreatiVision On-Screen Keyboard", NULL,
+		"R3 opens the CreatiVision's keyboard over the picture. Each stick moves over half of it and L2 and R2 type, or the "
+		"D-pad and A. Y holds a key down, X goes back a letter and Start enters. On a touch screen, touch the keys.",
+		NULL, "input", { { "enabled", "On" }, { "disabled", "Off" }, { NULL, NULL } }, "enabled" },
 	{ "arq_mos_osk_thumbs", "Two-Thumb Typing", NULL,
 		"How two thumbs type on the on-screen keyboard. Buttons, for a controller without sticks: the D-pad moves over the "
 		"left half and A, B, X and Y over the right, L and R type, and L2 deletes.",
 		NULL, "input", { { "sticks", "Sticks" }, { "buttons", "Buttons" }, { NULL, NULL } }, "sticks" },
+	{ "arq_mos_osk_type", "Keyboard Typing Buttons", NULL,
+		"Which buttons press the on-screen keyboard's highlighted keys. Auto: L2 and R2 with sticks, L and R with Two-Thumb "
+		"Typing on Buttons.",
+		NULL, "input", { { "auto", "Auto" }, { "l_r", "L and R" }, { "l2_r2", "L2 and R2" }, { NULL, NULL } }, "auto" },
+	{ "arq_mos_osk_opacity", "Keyboard Opacity", NULL, "How much of the picture the on-screen keyboard's keys hide.",
+		NULL, "input", { OSK_OPACITY_VALUES, { NULL, NULL } }, "50" },
+	{ "arq_mos_osk_place", "Keyboard Position", NULL,
+		"Where the on-screen keyboard opens. Top is for games that show something at the bottom of the picture. The arrow at "
+		"its corner moves it to the other end, as does R3 on the computers.",
+		NULL, "input", { { "bottom", "Bottom" }, { "top", "Top" }, { NULL, NULL } }, "bottom" },
 	{ "arq_mos_bbc_plus1", "Electron Joystick", NULL,
 		"The Electron's Plus 1, which joysticks and cartridges plug into. Auto: with a cartridge. On: with a disk or tape "
 		"too, for those with a joystick. Applies on Restart.",
@@ -421,12 +436,12 @@ static bool showOptions(void) {
 			show = any || a2cLoaded();
 		} else if (!strncmp(d->key, "arq_mos_bbc_", 12)) {
 			show = any || bbccLoaded();
-		} else if (!strcmp(d->key, "arq_mos_osk_thumbs")) {
-			show = any || a2cLoaded() || bbccLoaded();
+		} else if (!strncmp(d->key, "arq_mos_osk_", 12)) {
+			show = any || crvLoaded || a2cLoaded() || bbccLoaded();
 		} else if (!strcmp(d->key, "arq_mos_turbo_period") || !strcmp(d->key, "arq_mos_opposing") || !strcmp(d->key, "arq_mos_left_stick_dpad") ||
 			!strcmp(d->key, "arq_mos_channel_selection")) {
 			show = !a2cLoaded() && !bbccLoaded() && (!gkLoaded || strcmp(d->key, "arq_mos_channel_selection"));
-		} else if (!strcmp(d->key, "arq_mos_crv_region") || !strcmp(d->key, "arq_mos_crv_clicks")) {
+		} else if (!strncmp(d->key, "arq_mos_crv_", 12)) {
 			show = any || crvLoaded;
 		} else if (!strcmp(d->key, "arq_mos_sv_game")) {
 			show = any || (svLoaded && supervision.games > 1);
@@ -495,7 +510,7 @@ static void giveDescriptors(void) {
 			{ RETRO_DEVICE_ID_JOYPAD_START, "RET'N" }, { RETRO_DEVICE_ID_JOYPAD_SELECT, "Space" },
 			{ RETRO_DEVICE_ID_JOYPAD_L, "Key 1" }, { RETRO_DEVICE_ID_JOYPAD_R, "Key 2" },
 		};
-		static struct retro_input_descriptor descriptors[2 * 14 + 3];
+		static struct retro_input_descriptor descriptors[2 * 14 + 4];
 		unsigned count = 0;
 		for (unsigned port = 0; port < 2; port++) {
 			for (unsigned i = 0; i < sizeof(crvButtons) / sizeof(*crvButtons); i++) {
@@ -507,6 +522,9 @@ static void giveDescriptors(void) {
 			}
 		}
 		descriptors[count++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3, "Reset Key" };
+		if (oskHas()) {
+			descriptors[count++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3, "On-Screen Keyboard" };
+		}
 		descriptors[count++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2, "Fast-Forward" };
 		descriptors[count] = (struct retro_input_descriptor) { 0, 0, 0, 0, NULL };
 		environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void*) descriptors);
@@ -1171,7 +1189,41 @@ static void runGamate(void) {
 }
 
 // The CreatiVision's options: its channels, and its region (which restarts it when changed in a game)
+// The keyboard on the screen: the two controllers' keypads side by side, as they lie in the console. Their
+// buttons are keys there: the first's Shift and Cnt'l, the second's - and right arrow.
+#define K(label, row, x, width, input) { label, row, x, width, 0, input }
+static const struct OskKey crvOskKeys[] = {
+	K("1\n!", 0, 0, 4, CRV_KEY_1), K("2\n\"", 0, 4, 2, CRV_KEY_2), K("3\n#", 0, 6, 2, CRV_KEY_3), K("4\n$", 0, 8, 2, CRV_KEY_4),
+	K("5\n%", 0, 10, 2, CRV_KEY_5), K("6\n&", 0, 12, 2, CRV_KEY_6), K("7\n'", 0, 14, 2, CRV_KEY_7), K("8\n(", 0, 16, 2, CRV_KEY_8),
+	K("9\n)", 0, 18, 2, CRV_KEY_9), K("0\n@", 0, 20, 2, CRV_KEY_0), K(":\n*", 0, 22, 2, CRV_KEY_COLON), K("-\n=", 0, 24, 6, CRV_P2_BUTTON1),
+	K("CTRL", 1, 0, 4, CRV_P1_BUTTON2), K("Q", 1, 4, 2, CRV_KEY_Q), K("W", 1, 6, 2, CRV_KEY_W), K("E", 1, 8, 2, CRV_KEY_E),
+	K("R", 1, 10, 2, CRV_KEY_R), K("T", 1, 12, 2, CRV_KEY_T), K("Y", 1, 14, 2, CRV_KEY_Y), K("U", 1, 16, 2, CRV_KEY_U),
+	K("I", 1, 18, 2, CRV_KEY_I), K("O", 1, 20, 2, CRV_KEY_O), K("P", 1, 22, 2, CRV_KEY_P), K("RET'N", 1, 24, 6, CRV_KEY_RETURN),
+	K("{", 2, 0, 4, CRV_KEY_LEFT), K("A", 2, 4, 2, CRV_KEY_A), K("S", 2, 6, 2, CRV_KEY_S), K("D", 2, 8, 2, CRV_KEY_D),
+	K("F", 2, 10, 2, CRV_KEY_F), K("G", 2, 12, 2, CRV_KEY_G), K("H", 2, 14, 2, CRV_KEY_H), K("J", 2, 16, 2, CRV_KEY_J),
+	K("K", 2, 18, 2, CRV_KEY_K), K("L", 2, 20, 2, CRV_KEY_L), K(";\n+", 2, 22, 2, CRV_KEY_SEMICOLON), K("}", 2, 24, 3, CRV_P2_BUTTON2),
+	K("RST", 2, 27, 3, CRV_RESET),
+	K("SHIFT\n\1", 3, 0, 4, CRV_P1_BUTTON1), K("Z", 3, 4, 2, CRV_KEY_Z), K("X", 3, 6, 2, CRV_KEY_X), K("C", 3, 8, 2, CRV_KEY_C),
+	K("V", 3, 10, 2, CRV_KEY_V), K("B", 3, 12, 2, CRV_KEY_B), K("N", 3, 14, 2, CRV_KEY_N), K("M", 3, 16, 2, CRV_KEY_M),
+	K(",\n<", 3, 18, 2, CRV_KEY_COMMA), K(".\n>", 3, 20, 2, CRV_KEY_PERIOD), K("/\n?", 3, 22, 2, CRV_KEY_SLASH), K("SPACE", 3, 24, 6, CRV_KEY_SPACE),
+};
+#undef K
+static const struct OskPage crvOskPage = { "KEYBOARD", crvOskKeys, sizeof(crvOskKeys) / sizeof(*crvOskKeys), "{", "RET'N" };
+static bool crvHeld[CRV_INPUTS];
+
+static void crvPressOsk(const struct OskKey* key) {
+	crvHeld[key->code] = true;
+}
+
 static void readCreativisionOptions(bool loading) {
+	bool const had = oskHas();
+	static const struct OskPage* const pages[] = { &crvOskPage };
+	oskUse(pages, optionIs(environ_cb, "arq_mos_crv_osk", "disabled") ? 0 : 1);
+	oskSquarePixels(true);
+	oskReadOptions(environ_cb);
+	if (!loading && oskHas() != had) {
+		giveDescriptors();
+	}
 	static const char* const channels[4] = { "crv_tone1", "crv_tone2", "crv_tone3", "crv_noise" };
 	uint8_t mask = 0;
 	for (int i = 0; i < 4; i++) {
@@ -1258,7 +1310,8 @@ static void runComputer(void) {
 }
 
 // A CreatiVision frame: each pad its joystick and buttons (B button 1, A button 2), Start, Select, L and
-// R the keys most games ask for, L3 the console's Reset key; and the keyboard's keys.
+// R the keys most games ask for, L3 the console's Reset key; the keyboard's
+// keys; and the keyboard on the screen, which R3 opens.
 static void runCreativision(void) {
 	input_poll_cb();
 	turboFrame = ++creativision.m.turboFrames;
@@ -1268,16 +1321,22 @@ static void runCreativision(void) {
 		readInputOptions();
 		readCreativisionOptions(false);
 	}
-	bool held[CRV_INPUTS] = { false };
-	for (unsigned port = 0; port < 2; port++) {
+	bool* const held = crvHeld;
+	memset(crvHeld, 0, sizeof(crvHeld));
+	if (oskHas()) {
+		oskUpdate(oskButtons(input_state_cb, 0, input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3) != 0));
+		oskForEachDown(crvPressOsk);
+	}
+	bool const taken = oskTakesPad();
+	for (unsigned port = taken ? 1 : 0; port < 2; port++) {
 		uint8_t const pad = readPad(port);
 		int const base = port ? CRV_P2_UP : CRV_P1_UP;
-		held[base] = pad & 0x10;
-		held[base + 1] = pad & 0x20;
-		held[base + 2] = pad & 0x40;
-		held[base + 3] = pad & 0x80;
-		held[base + 4] = pad & 0x02;
-		held[base + 5] = pad & 0x01;
+		held[base] |= (pad & 0x10) != 0;
+		held[base + 1] |= (pad & 0x20) != 0;
+		held[base + 2] |= (pad & 0x40) != 0;
+		held[base + 3] |= (pad & 0x80) != 0;
+		held[base + 4] |= (pad & 0x02) != 0;
+		held[base + 5] |= (pad & 0x01) != 0;
 		held[CRV_KEY_SPACE] |= (pad & 0x04) != 0;
 		held[CRV_KEY_RETURN] |= (pad & 0x08) != 0;
 		held[CRV_KEY_1] |= input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L) != 0;
@@ -1291,7 +1350,7 @@ static void runCreativision(void) {
 			held[crvKeyboard[i].input] = true;
 		}
 	}
-	held[CRV_RESET] = input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3) != 0 ||
+	held[CRV_RESET] |= (!taken && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3) != 0) ||
 		input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_F10) != 0;
 	handheldCheatsApply();
 	crvRunFrame(&creativision, held);
@@ -1308,6 +1367,7 @@ static void runCreativision(void) {
 	for (int i = 0; i < CRV_WIDTH * CRV_HEIGHT; i++) {
 		video[i] = crvColors[creativision.picture[i]];
 	}
+	oskDraw(video, CRV_WIDTH, CRV_WIDTH, CRV_HEIGHT);
 	video_cb(video, CRV_WIDTH, CRV_HEIGHT, CRV_WIDTH * sizeof(uint16_t));
 }
 
@@ -1766,6 +1826,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	gmLoaded = false;
 	gkLoaded = false;
 	crvLoaded = false;
+	oskUse(NULL, 0);
 	handheldCheatCount = 0;
 	if (!game || (!game->data && !game->path)) {
 		return false;
@@ -1837,6 +1898,7 @@ void retro_unload_game(void) {
 	a2cUnload();
 	bbccUnload();
 	crvLoaded = false;
+	oskUse(NULL, 0);
 	if (gmLoaded) {
 		gamateNetplay(false, false);
 		gmUnload(&gamate);
@@ -1869,7 +1931,7 @@ size_t retro_serialize_size(void) {
 		return a2cStateSize();
 	}
 	if (crvLoaded) {
-		return crvStateSize();
+		return crvStateSize() + OSK_STATE_SIZE;
 	}
 	if (svLoaded) {
 		return svStateSize();
@@ -1892,10 +1954,11 @@ bool retro_serialize(void* data, size_t size) {
 		return size >= a2cStateSize() && a2cSave(data);
 	}
 	if (crvLoaded) {
-		if (size < crvStateSize()) {
+		if (size < crvStateSize() + OSK_STATE_SIZE) {
 			return false;
 		}
 		crvSave(&creativision, data);
+		oskSave((uint8_t*) data + crvStateSize());
 		return true;
 	}
 	if (svLoaded) {
@@ -1934,7 +1997,12 @@ bool retro_unserialize(const void* data, size_t size) {
 		return a2cLoadState(data, size);
 	}
 	if (crvLoaded) {
-		return crvLoadState(&creativision, data, size);
+		if (!crvLoadState(&creativision, data, size)) {
+			return false;
+		}
+		// (A state of 1.2.1's or older has no on-screen keyboard: it's closed)
+		oskLoad((const uint8_t*) data + crvStateSize(), size - crvStateSize());
+		return true;
 	}
 	if (svLoaded) {
 		return svLoadState(&supervision, data, size);

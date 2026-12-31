@@ -243,7 +243,7 @@ void bbccReadOptions(void) {
 	const struct OskPage* const pages[] = { isElectron ? electronPage() : &keyboardPage };
 	oskUse(pages, optionIs(environ_cb, "arq_mos_bbc_osk", "disabled") ? 0 : 1);
 	oskSquarePixels(false);
-	oskPadThumbs(optionIs(environ_cb, "arq_mos_osk_thumbs", "buttons"));
+	oskReadOptions(environ_cb);
 	for (int i = 0; i < BUTTONS; i++) {
 		buttonKeys[i] = keysOption(environ_cb, buttons[i].option, keyNames, buttons[i].key);
 	}
@@ -758,7 +758,7 @@ void bbccRun(retro_video_refresh_t show, retro_audio_sample_batch_t audio, retro
 		return;
 	}
 	draw(BBC_WIDTH, BBC_HEIGHT);
-	oskDrawBelow(video, BBC_WIDTH, BBC_HEIGHT, typedLine(), draw);
+	oskDrawBeside(video, BBC_WIDTH, BBC_HEIGHT, typedLine(), draw);
 	show(video, BBC_WIDTH, BBC_HEIGHT, BBC_WIDTH * sizeof(uint16_t));
 }
 

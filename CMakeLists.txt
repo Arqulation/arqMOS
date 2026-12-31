@@ -78,7 +78,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS app.cmake)
 
 # The libretro core, with Arqulators' libretro pieces (core options) and RetroArch's archive reading for
 # games in a .zip or .7z (arqulators-archive)
-add_library(arq_mos_libretro SHARED libretro/libretro.c libretro/apple2core.c libretro/bbccore.c libretro/roms.c)
+add_library(arq_mos_libretro SHARED libretro/libretro.c libretro/apple2core.c libretro/bbccore.c libretro/oskline.c libretro/roms.c)
 if(ANDROID)
 	set_target_properties(arq_mos_libretro PROPERTIES OUTPUT_NAME arq_mos_libretro_android)
 endif()
@@ -90,7 +90,7 @@ target_link_options(arq_mos_libretro PRIVATE -Wl,--version-script=${ARQULATORS_L
 option(ARQ_MOS_APP "Build arq_mos, the standalone SDL2 app" OFF)
 if(ARQ_MOS_APP)
 	arqulators_app(arq_mos-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c libretro/apple2core.c libretro/bbccore.c libretro/roms.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		SOURCES libretro/libretro.c libretro/apple2core.c libretro/bbccore.c libretro/oskline.c libretro/roms.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
 		LIBS arq_mos arqulators-disks arqulators-libretro)
 endif()
 
