@@ -245,6 +245,10 @@ static uint8_t crvScan(const struct CrvMachine* m) {
 				break;
 			}
 		}
+		// A button (Shift and Cnt'l on the keyboard) has a line of its own, whatever else is held
+		if (m->keys[row][7]) {
+			data &= 0x7F;
+		}
 	}
 	return data;
 }
