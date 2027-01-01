@@ -101,6 +101,8 @@ struct Creativision {
 	// silent while its wave is low. Otherwise the chip ignores the byte, as ares's does, and a channel's
 	// wave swings either side of zero.
 	bool mameSound;
+	// Whether the cartridge is a BASIC, by the title each of them has
+	bool basic;
 };
 
 // A cartridge as one image (MAME's cartridge layout, the chips in order); the BIOS and the cartridge
@@ -113,6 +115,8 @@ void crvRunFrame(struct Creativision* crv, const bool held[CRV_INPUTS]);
 size_t crvStateSize(void);
 void crvSave(const struct Creativision* crv, void* out);
 bool crvLoadState(struct Creativision* crv, const void* in, size_t size);
+// Where the line being typed into BASIC ends, in rows of the picture; 0 for none (every other cartridge)
+unsigned crvTypedLine(const struct Creativision* crv);
 // 0x00rrggbb
 uint32_t crvColor(unsigned index);
 

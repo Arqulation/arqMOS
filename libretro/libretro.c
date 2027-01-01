@@ -1209,6 +1209,12 @@ static const struct OskKey crvOskKeys[] = {
 };
 #undef K
 static const struct OskPage crvOskPage = { "KEYBOARD", crvOskKeys, sizeof(crvOskKeys) / sizeof(*crvOskKeys), "{", "RET'N" };
+
+static void crvDraw(unsigned width, unsigned height) {
+	for (unsigned i = 0; i < width * height; i++) {
+		video[i] = crvColors[creativision.picture[i]];
+	}
+}
 static bool crvHeld[CRV_INPUTS];
 
 static void crvPressOsk(const struct OskKey* key) {
@@ -1364,10 +1370,8 @@ static void runCreativision(void) {
 		video_cb(NULL, CRV_WIDTH, CRV_HEIGHT, CRV_WIDTH * sizeof(uint16_t));
 		return;
 	}
-	for (int i = 0; i < CRV_WIDTH * CRV_HEIGHT; i++) {
-		video[i] = crvColors[creativision.picture[i]];
-	}
-	oskDraw(video, CRV_WIDTH, CRV_WIDTH, CRV_HEIGHT);
+	crvDraw(CRV_WIDTH, CRV_HEIGHT);
+	oskDrawBeside(video, CRV_WIDTH, CRV_HEIGHT, crvTypedLine(&creativision), crvDraw);
 	video_cb(video, CRV_WIDTH, CRV_HEIGHT, CRV_WIDTH * sizeof(uint16_t));
 }
 

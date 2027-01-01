@@ -383,8 +383,32 @@ bool crvLoad(struct Creativision* crv, const uint8_t* bios, const uint8_t* rom, 
 	crv->romSize = (uint32_t) size;
 	crvMapCart(crv->rom, crv->romSize, crv->view);
 	crv->pal = pal;
+	// "Creativision Basic", in BASIC's own codes for letters
+	static const uint8_t title[] = {
+		0xE3, 0xF2, 0xE5, 0xE1, 0xF4, 0xE9, 0xF6, 0xE9, 0xF3, 0xE9, 0xEF, 0xEE, 0xC0, 0xE2, 0xE1, 0xF3, 0xE9, 0xE3,
+	};
+	for (size_t i = 0; !crv->basic && i + sizeof(title) <= size; i++) {
+		crv->basic = !memcmp(rom + i, title, sizeof(title));
+	}
 	crvReset(crv);
 	return true;
+}
+
+unsigned crvTypedLine(const struct Creativision* crv) {
+	// BASIC keeps the video RAM address of the line's first character at $DA, and the characters typed so far at $D3
+	enum { TYPED = 0xD3, LINE = 0xDA, COLUMNS = 32, ROWS = 24 };
+	if (!crv->basic) {
+		return 0;
+	}
+	const uint8_t* const ram = crv->m.ram;
+	unsigned const names = (unsigned) crv->m.vdp.background.io.nameTableAddress << 10;
+	unsigned const first = (ram[LINE] | (unsigned) ram[LINE + 1] << 8) & 0x3FFF;
+	if (first < names || first >= names + COLUMNS * ROWS) {
+		return 0;
+	}
+	// (A line that goes on past the last row scrolls the screen, and its address stays)
+	unsigned const row = (first + ram[TYPED] - names) / COLUMNS;
+	return CRV_BORDER + ((row < ROWS ? row : ROWS - 1) + 1) * 8;
 }
 
 void crvRunFrame(struct Creativision* crv, const bool held[CRV_INPUTS]) {
