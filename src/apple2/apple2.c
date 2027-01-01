@@ -10,11 +10,13 @@
 
 struct Apple2;
 static uint8_t a2Read(struct Apple2* a2, uint16_t address);
+static inline uint8_t a2Fetch(struct Apple2* a2, uint16_t address);
 static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value);
 
 #define M6502_NAME(x) a2Cpu##x
 #define M6502_BUS struct Apple2
 #define M6502_RD(m, a) a2Read(m, a)
+#define M6502_OPCODE(m, a) a2Fetch(m, a)
 #define M6502_WR(m, a, v) a2Write(m, a, v)
 #define M6502_CMOS 0
 #include "m6502.inc"
@@ -1084,10 +1086,16 @@ static __attribute__((noinline)) uint8_t outside(struct Apple2* a2, uint16_t add
 	return value;
 }
 
-static uint8_t a2Read(struct Apple2* a2, uint16_t address) {
+// An instruction's first byte, always in the processor's step itself: the compiler's own choice has changed with the
+// size of code elsewhere, and a call for every instruction costs 3%
+static inline __attribute__((always_inline)) uint8_t a2Fetch(struct Apple2* a2, uint16_t address) {
 	a2Cycle(a2);
 	const uint8_t* page = a2->readPage[address >> 8];
 	return page ? page[address & 0xFF] : outside(a2, address, false, 0);
+}
+
+static uint8_t a2Read(struct Apple2* a2, uint16_t address) {
+	return a2Fetch(a2, address);
 }
 
 static void a2Write(struct Apple2* a2, uint16_t address, uint8_t value) {
