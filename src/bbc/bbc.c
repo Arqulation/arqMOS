@@ -6,24 +6,29 @@
 #include <string.h>
 
 static uint8_t bbcRead(struct Bbc* m, uint16_t a);
+static inline uint8_t bbcFetch(struct Bbc* m, uint16_t a);
 static void bbcWrite(struct Bbc* m, uint16_t a, uint8_t v);
 
 #define M6502_NAME(x) bbcCpu##x
 #define M6502_BUS struct Bbc
 #define M6502_RD(m, a) bbcRead(m, a)
+#define M6502_OPCODE(m, a) bbcFetch(m, a)
 #define M6502_WR(m, a, v) bbcWrite(m, a, v)
 #define M6502_NMI_HELD 1
 #include "m6502.inc"
 #undef M6502_NAME
 #undef M6502_RD
+#undef M6502_OPCODE
 #undef M6502_WR
 #undef M6502_CMOS
 
 static uint8_t masterRead(struct Bbc* m, uint16_t a);
+static inline uint8_t masterFetch(struct Bbc* m, uint16_t a);
 static void masterWrite(struct Bbc* m, uint16_t a, uint8_t v);
 
 #define M6502_NAME(x) masterCpu##x
 #define M6502_RD(m, a) masterRead(m, a)
+#define M6502_OPCODE(m, a) masterFetch(m, a)
 #define M6502_WR(m, a, v) masterWrite(m, a, v)
 #define M6502_CMOS 1
 #include "m6502.inc"
@@ -922,6 +927,15 @@ static uint8_t bbcRead(struct Bbc* m, uint16_t a) {
 	return m->roms.os[a & 0x3FFF];
 }
 
+// An instruction's first byte from plain memory, in the processor's step itself (one for every instruction)
+static inline __attribute__((always_inline)) uint8_t bbcFetch(struct Bbc* m, uint16_t a) {
+	if (a >= 0xFC00 && a < 0xFF00) {
+		return bbcRead(m, a);
+	}
+	access(m, a);
+	return a < 0x8000 ? m->ram[a] : a < 0xC000 ? m->roms.banks[m->bank][a & 0x3FFF] : m->roms.os[a & 0x3FFF];
+}
+
 static void bbcWrite(struct Bbc* m, uint16_t a, uint8_t v) {
 	access(m, a);
 	if (a < 0x8000) {
@@ -1029,6 +1043,15 @@ static uint8_t masterRead(struct Bbc* m, uint16_t a) {
 		ioEnd(m, false);
 		return v;
 	}
+	const uint8_t* const ram = masterRam(m, a);
+	return ram ? *ram : a < 0xC000 ? m->roms.banks[m->bank][a & 0x3FFF] : m->roms.os[a & 0x3FFF];
+}
+
+static inline __attribute__((always_inline)) uint8_t masterFetch(struct Bbc* m, uint16_t a) {
+	if (a >= 0xFC00 && a < 0xFF00) {
+		return masterRead(m, a);
+	}
+	masterAccess(m, a);
 	const uint8_t* const ram = masterRam(m, a);
 	return ram ? *ram : a < 0xC000 ? m->roms.banks[m->bank][a & 0x3FFF] : m->roms.os[a & 0x3FFF];
 }
